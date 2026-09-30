@@ -150,14 +150,14 @@ export default function ContactPage() {
     {
       city: "Abuja, Nigeria",
       address: "Whispers Art Haus Maitama, Abuja, Nigeria",
-      phone: "09162358827",
+      phone: "+234 912 993 7792",
       email: "hello@ekondolife.com",
       hours: "Mon-Sat: 9AM-7PM",
     },
     {
       city: "Lagos, Nigeria",
       address: "2 Saka Jojo St, Victoria Island, Lagos, Nigeria",
-      phone: "09162358827",
+      phone: "+234 912 993 7792",
       email: "hello@ekondolife.com",
       hours: "Mon-Sat: 9AM-7PM",
     },
