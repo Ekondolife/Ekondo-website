@@ -13,6 +13,8 @@ import { useCart } from "@/components/cart-context"
 import { CreditCard, ArrowLeft, Loader2 } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
+import { GIFT_NOTE_PRICE } from "@/lib/discount-calculator"
+import { supabase } from "@/lib/supabaseClient"
 
 const nigerianStates = [
   "Abuja FCT", "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", 
@@ -92,17 +94,25 @@ function useSafeSearchParams() {
 }
 
 export default function CheckoutPage() {
-  const { items: cartItems, subtotal, addItem: addCartItem, clearCart } = useCart()
+  const { items: cartItems, subtotal, addItem: addCartItem, clearCart, refreshProductData } = useCart()
   const router = useRouter()
   const searchParams = useSafeSearchParams()
   
   const [tabValue, setTabValue] = useState("delivery")
   const [isProcessing, setIsProcessing] = useState(false)
   const [isGift, setIsGift] = useState(false)
+  const [giftNoteEnabled, setGiftNoteEnabled] = useState(false)
+  const [giftNoteRecipient, setGiftNoteRecipient] = useState("")
+  const [discountCode, setDiscountCode] = useState("")
+  const [discountQuote, setDiscountQuote] = useState<{ subtotal: number; discountAmount: number; appliedPercent: number; plants: number; marginCapped: boolean } | null>(null)
+  const [discountMessage, setDiscountMessage] = useState("")
+  const [discountBusy, setDiscountBusy] = useState(false)
   const [productId, setProductId] = useState<string | null>(null)
   const [giftNote, setGiftNote] = useState("")
   const [giftProductAdded, setGiftProductAdded] = useState(false)
   const [isLoadingGift, setIsLoadingGift] = useState(false)
+  const hasPhysicalItems = cartItems.some((item) => item.is_digital !== true)
+  const digitalOnly = cartItems.length > 0 && !hasPhysicalItems
   
   // Gift note selection state
   const [selectedCategory, setSelectedCategory] = useState<string>("")
@@ -123,6 +133,20 @@ export default function CheckoutPage() {
 
   // Pickup form state
   const [pickupLocation, setPickupLocation] = useState("")
+
+  // Older carts may not yet have the digital flag saved. Refresh it from the
+  // product table so ticket-only checkouts get the right options and totals.
+  const cartIds = cartItems.map((item) => item.id).sort((a, b) => a - b).join(",")
+  useEffect(() => {
+    if (!cartIds) return
+    let cancelled = false
+    supabase.from("products").select("id,name,price,image,description,category,is_digital")
+      .in("id", cartIds.split(",").map(Number))
+      .then(({ data, error }) => {
+        if (!cancelled && !error && data) refreshProductData(data as any)
+      })
+    return () => { cancelled = true }
+  }, [cartIds, refreshProductData])
 
   // Safe parameter getter
   const getSearchParam = (param: string): string | null => {
@@ -207,8 +231,37 @@ export default function CheckoutPage() {
     }
   }, [cartItems.length, router, isLoadingGift, searchParams])
 
-  const shipping = tabValue === "pickup" ? 0 : 6000
-  const total = subtotal + shipping
+  const shipping = hasPhysicalItems && tabValue === "delivery" ? 6000 : 0
+  const effectiveGiftNoteEnabled = hasPhysicalItems && giftNoteEnabled
+  const shownSubtotal = discountQuote?.subtotal ?? subtotal
+  const shownDiscount = discountQuote?.discountAmount ?? 0
+  const total = shownSubtotal - shownDiscount + (effectiveGiftNoteEnabled ? GIFT_NOTE_PRICE : 0) + shipping
+
+  const applyDiscountCode = async () => {
+    setDiscountBusy(true)
+    setDiscountMessage("")
+    try {
+      const response = await fetch("/api/discount", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: discountCode, items: cartItems.map(({ id, quantity }) => ({ id, quantity })) }),
+      })
+      const result = await response.json()
+      if (!result.ok) { setDiscountQuote(null); setDiscountMessage(result.error); return }
+      setDiscountQuote(result)
+      setDiscountMessage(result.discountAmount > 0
+        ? `EK2026 applied: ${result.appliedPercent}% off${result.marginCapped ? "; a product price floor limited part of the saving" : ""}.`
+        : "No saving is available for this cart.")
+      localStorage.setItem("ekondo-discount-code", result.code)
+    } catch {
+      setDiscountQuote(null)
+      setDiscountMessage("Could not check this code. Please try again.")
+    } finally { setDiscountBusy(false) }
+  }
+
+  useEffect(() => {
+    const saved = localStorage.getItem("ekondo-discount-code")
+    if (saved) setDiscountCode(saved)
+  }, [])
 
   const handleDeliveryChange = (field: string, value: string) => {
     setDeliveryData(prev => ({ ...prev, [field]: value }))
@@ -258,7 +311,13 @@ export default function CheckoutPage() {
     let isValid = false
     let customerData: any = {}
 
-    if (tabValue === "delivery") {
+    if (digitalOnly) {
+      isValid = !!deliveryData.email && !!deliveryData.firstName && !!deliveryData.lastName && !!deliveryData.phone
+      customerData = {
+        email: deliveryData.email,
+        metadata: { type: "digital", firstName: deliveryData.firstName, lastName: deliveryData.lastName, phone: deliveryData.phone },
+      }
+    } else if (tabValue === "delivery") {
       isValid = isDeliveryFormValid()
       customerData = {
         email: deliveryData.email,
@@ -299,8 +358,14 @@ export default function CheckoutPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: tabValue === "delivery" ? deliveryData.email : "pickup@ekondolife.com",
+          email: digitalOnly || tabValue === "delivery" ? deliveryData.email : "pickup@ekondolife.com",
           amount: total,
+          items: cartItems.map(({ id, quantity }) => ({ id, quantity })),
+          discountCode: discountQuote ? discountCode : "",
+          giftNoteEnabled: effectiveGiftNoteEnabled,
+          giftNoteMessage: effectiveGiftNoteEnabled ? giftNote : "",
+          giftNoteRecipient: effectiveGiftNoteEnabled ? giftNoteRecipient : "",
+          shipping,
           ...customerData,
           ...(isGift ? { giftNote } : {}),
         }),
@@ -477,7 +542,17 @@ export default function CheckoutPage() {
                   </div>
                 )}
 
-                <Tabs value={tabValue} onValueChange={setTabValue}>
+                {digitalOnly ? (
+                  <div className="space-y-4">
+                    <p className="text-sm text-muted-foreground">Digital tickets have no delivery fee. Enter your contact details for your ticket confirmation.</p>
+                    <div className="grid md:grid-cols-2 gap-4">
+                      <div><Label htmlFor="email" className="text-sm font-medium">Email Address <span className="text-destructive">*</span></Label><Input id="email" type="email" value={deliveryData.email} onChange={(e) => handleDeliveryChange("email", e.target.value)} className="mt-1" placeholder="your@email.com" required /></div>
+                      <div><Label htmlFor="phone" className="text-sm font-medium">Phone Number <span className="text-destructive">*</span></Label><Input id="phone" type="tel" value={deliveryData.phone} onChange={(e) => handleDeliveryChange("phone", e.target.value)} className="mt-1" placeholder="08012345678" required /></div>
+                      <div><Label htmlFor="firstName" className="text-sm font-medium">First Name <span className="text-destructive">*</span></Label><Input id="firstName" value={deliveryData.firstName} onChange={(e) => handleDeliveryChange("firstName", e.target.value)} className="mt-1" required /></div>
+                      <div><Label htmlFor="lastName" className="text-sm font-medium">Last Name <span className="text-destructive">*</span></Label><Input id="lastName" value={deliveryData.lastName} onChange={(e) => handleDeliveryChange("lastName", e.target.value)} className="mt-1" required /></div>
+                    </div>
+                  </div>
+                ) : <Tabs value={tabValue} onValueChange={setTabValue}>
                   <TabsList className="grid w-full grid-cols-2 mb-6">
                     <TabsTrigger value="delivery">Delivery</TabsTrigger>
                     <TabsTrigger value="pickup">Pickup</TabsTrigger>
@@ -642,14 +717,14 @@ export default function CheckoutPage() {
                       </div>
                     </div>
                   </TabsContent>
-                </Tabs>
+                </Tabs>}
               </CardContent>
             </Card>
           </div>
 
           {/* Order Summary */}
           <div>
-            <Card className="border-none shadow-lg sticky top-24">
+            <Card className="border-none shadow-lg lg:sticky lg:top-24">
               <CardContent className="p-6">
                 <h2 className="font-serif text-2xl font-bold mb-6">Order Summary</h2>
 
@@ -676,19 +751,43 @@ export default function CheckoutPage() {
                   </div>
                 )}
 
+                {hasPhysicalItems && <div className="mb-5 space-y-3 rounded-lg border p-4">
+                  <label className="flex cursor-pointer items-center gap-3 text-sm font-medium">
+                    <input type="checkbox" checked={giftNoteEnabled} onChange={(event) => setGiftNoteEnabled(event.target.checked)} className="h-4 w-4 accent-primary" />
+                    Add a gift note (+₦{GIFT_NOTE_PRICE.toLocaleString()})
+                  </label>
+                  {giftNoteEnabled && <>
+                    <Input value={giftNoteRecipient} onChange={(event) => setGiftNoteRecipient(event.target.value)} maxLength={100} placeholder="Recipient name (optional)" aria-label="Gift note recipient" />
+                    <textarea value={giftNote} onChange={(event) => setGiftNote(event.target.value.slice(0, 250))} maxLength={250} rows={3} placeholder="Write your personal message" className="w-full rounded-md border bg-background px-3 py-2 text-sm" aria-label="Gift note message" />
+                    <p className="text-right text-xs text-muted-foreground">{giftNote.length}/250</p>
+                  </>}
+                </div>}
+
+                <div className="mb-5 space-y-2">
+                  <Label htmlFor="discount-code">Discount code</Label>
+                  <div className="flex gap-2">
+                    <Input id="discount-code" value={discountCode} onChange={(event) => { setDiscountCode(event.target.value); setDiscountQuote(null); setDiscountMessage("") }} placeholder="Enter code" />
+                    <Button type="button" variant="outline" onClick={applyDiscountCode} disabled={discountBusy || !discountCode.trim()}>{discountBusy ? "Checking…" : "Apply"}</Button>
+                  </div>
+                  {discountMessage && <p role="status" className="text-sm text-muted-foreground">{discountMessage}</p>}
+                  {discountQuote && discountQuote.plants > 0 && discountQuote.plants < 3 && <p className="text-xs text-muted-foreground">{discountQuote.plants === 1 ? "Add 1 more plant to reach 20�30% off" : "Add 1 more plant to reach 30�50% off"}.</p>}
+                </div>
+
                 <Separator className="my-6" />
 
                 <div className="space-y-3 mb-6">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Subtotal</span>
-                    <span className="font-medium">₦{subtotal.toLocaleString()}</span>
+                    <span className="font-medium">₦{shownSubtotal.toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between">
+                  {shownDiscount > 0 && <div className="flex justify-between text-primary"><span>Discount {discountQuote?.appliedPercent ? `(${discountQuote.appliedPercent}%)` : ""}</span><span>-?{shownDiscount.toLocaleString()}</span></div>}
+                  {effectiveGiftNoteEnabled && <div className="flex justify-between"><span className="text-muted-foreground">Gift note</span><span>?{GIFT_NOTE_PRICE.toLocaleString()}</span></div>}
+                  {hasPhysicalItems ? <div className="flex justify-between">
                     <span className="text-muted-foreground">
                       {tabValue === "pickup" ? "Pickup" : "Delivery"} Fee
                     </span>
                     <span className="font-medium">{shipping === 0 ? "FREE" : `₦${shipping.toLocaleString()}`}</span>
-                  </div>
+                  </div> : <div className="flex justify-between"><span className="text-muted-foreground">Delivery</span><span className="font-medium">Digital ticket · FREE</span></div>}
                 </div>
 
                 <Separator className="mb-6" />
@@ -702,7 +801,7 @@ export default function CheckoutPage() {
                   size="lg"
                   className="w-full btn-gradient-clean"
                   onClick={handleCheckout}
-                  disabled={isProcessing || (tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
+                  disabled={isProcessing || (digitalOnly ? !(deliveryData.email && deliveryData.firstName && deliveryData.lastName && deliveryData.phone) : tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
                 >
                   {isProcessing ? (
                     <>
@@ -721,7 +820,6 @@ export default function CheckoutPage() {
 
                 <div className="space-y-3 text-sm text-muted-foreground">
                   <p>✓ Secure checkout</p>
-                  <p>✓ Free returns within 30 days</p>
                   <p>✓ Plant care instructions included</p>
                 </div>
               </CardContent>

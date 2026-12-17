@@ -140,7 +140,7 @@ export default function AboutPage() {
   return (
     <div className="flex flex-col">
       {/* Hero Section */}
-      <section ref={heroRef} className="relative h-[60vh] min-h-[500px] w-full overflow-hidden bg-muted">
+      <section ref={heroRef} className="relative h-[60vh] min-h-[400px] sm:min-h-[500px] w-full overflow-hidden bg-muted">
         <div className="absolute inset-0 z-10"></div>
         <Image
           src="/images/IMG_4455.JPG"

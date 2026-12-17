@@ -1,9 +1,10 @@
 "use client"
 
-import { Filter, Loader2, ChevronLeft, ChevronRight, ArrowRight } from "lucide-react"
+import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import Image from "next/image"
 import Link from "next/link"
-import { useState, useEffect, useRef } from "react"
+import { ArrowRight, Filter, Gift, Leaf, Loader2, Sprout, Truck, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -11,336 +12,350 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
-import { AddToCartButton } from "@/components/add-to-cart-button"
 import { Badge } from "@/components/ui/badge"
+import { AddToCartButton } from "@/components/add-to-cart-button"
 import { supabase } from "@/lib/supabaseClient"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
-import RetailShowcaseCarousel from "@/components/retail-showcase-carousel"
 
 gsap.registerPlugin(ScrollTrigger)
 
-const plantTypeOptions = [
-  "Air purifying plants",
-  "Low maintenance plants",
-  "Beginner friendly plants",
-  "Plants for gifting",
+const wrap = "mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-10"
+const PAGE_SIZE = 12
+
+/* ---------------------------------------------------------------------------
+ * Taxonomy. Slugs are what we store in Supabase and what the nav / homepage
+ * links put in the URL (?space=living-room, ?function=air-purifiers, ?care=...).
+ * ------------------------------------------------------------------------- */
+const CATEGORY_OPTIONS = ["Plants", "Pots", "Accessories", "Christmas"]
+
+const SPACE_OPTIONS = [
+  { slug: "living-room", label: "Living Room" },
+  { slug: "bedroom", label: "Bedroom" },
+  { slug: "office", label: "Office" },
+]
+const FUNCTION_OPTIONS = [
+  { slug: "air-purifiers", label: "Air Purifiers" },
+  { slug: "colourful-foliage", label: "Colourful Foliage" },
+  { slug: "mood-wellbeing", label: "Mood & Wellbeing" },
+]
+const CARE_OPTIONS = [
+  { slug: "low-maintenance", label: "Low Maintenance" },
+  { slug: "take-responsibility", label: "Take Responsibility" },
+  { slug: "beginner-friendly", label: "Beginner Friendly" },
 ]
 
-export default function RetailPage() {
+const PRICE_RANGES = [
+  { id: "under-10", label: "Under ₦10,000", test: (p: number) => p < 10000 },
+  { id: "10-20", label: "₦10,000 – ₦19,999", test: (p: number) => p >= 10000 && p < 20000 },
+  { id: "20-35", label: "₦20,000 – ₦34,999", test: (p: number) => p >= 20000 && p < 35000 },
+  { id: "35-plus", label: "₦35,000 and above", test: (p: number) => p >= 35000 },
+]
+
+// Old plant_type tags -> new taxonomy, so existing rows keep working before they are re-tagged.
+const LEGACY_TAGS: Record<string, { field: "functions" | "care_levels"; slug: string }> = {
+  "air purifying plants": { field: "functions", slug: "air-purifiers" },
+  "low maintenance plants": { field: "care_levels", slug: "low-maintenance" },
+  "beginner friendly plants": { field: "care_levels", slug: "beginner-friendly" },
+}
+
+const labelFor = (opts: { slug: string; label: string }[], slug: string) =>
+  opts.find((o) => o.slug === slug)?.label ?? slug
+
+/** Accepts a real array, a JSON string, a Postgres "{a,b}" string, or null. */
+function toArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String)
+  if (typeof value === "string" && value.trim()) {
+    const v = value.trim()
+    try {
+      const parsed = JSON.parse(v)
+      if (Array.isArray(parsed)) return parsed.map(String)
+    } catch {
+      /* fall through */
+    }
+    if (v.startsWith("{") && v.endsWith("}")) {
+      return v
+        .slice(1, -1)
+        .split(",")
+        .map((x) => x.replace(/^"|"$/g, "").trim())
+        .filter(Boolean)
+    }
+  }
+  return []
+}
+
+function getTags(product: any) {
+  const spaces = toArray(product.spaces)
+  const functions = toArray(product.functions)
+  const care = toArray(product.care_levels)
+  for (const raw of toArray(product.plant_type)) {
+    const hit = LEGACY_TAGS[raw.trim().toLowerCase()]
+    if (!hit) continue
+    if (hit.field === "functions" && !functions.includes(hit.slug)) functions.push(hit.slug)
+    if (hit.field === "care_levels" && !care.includes(hit.slug)) care.push(hit.slug)
+  }
+  return { spaces, functions, care }
+}
+
+type Filters = {
+  categories: string[]
+  spaces: string[]
+  functions: string[]
+  care: string[]
+  sizes: string[]
+  lights: string[]
+  potColours: string[]
+  prices: string[]
+  combosOnly: boolean
+}
+
+const emptyFilters: Filters = {
+  categories: [],
+  spaces: [],
+  functions: [],
+  care: [],
+  sizes: [],
+  lights: [],
+  potColours: [],
+  prices: [],
+  combosOnly: false,
+}
+
+type ToggleKey = "categories" | "spaces" | "functions" | "care" | "sizes" | "lights" | "potColours" | "prices"
+
+function FilterGroup({
+  id,
+  title,
+  options,
+  selected,
+  stateKey,
+  prefix,
+  onToggle,
+}: {
+  id: string
+  title: string
+  options: { value: string; label: string }[]
+  selected: string[]
+  stateKey: ToggleKey
+  prefix: string
+  onToggle: (key: ToggleKey, value: string, checked: boolean) => void
+}) {
+  if (options.length === 0) return null
+  return (
+    <div id={`filter-${id}`} className="scroll-mt-28">
+      <h4 className="font-medium mb-3">{title}</h4>
+      <div className="space-y-2">
+        {options.map((o) => (
+          <div key={o.value} className="flex items-center space-x-2">
+            <Checkbox
+              id={`${prefix}-${id}-${o.value}`}
+              checked={selected.includes(o.value)}
+              onCheckedChange={(c) => onToggle(stateKey, o.value, c === true)}
+            />
+            <Label htmlFor={`${prefix}-${id}-${o.value}`} className="text-sm font-normal">
+              {o.label}
+            </Label>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const csv = (v: string | null) => (v ? v.split(",").filter(Boolean) : [])
+
+function RetailContent() {
+  const params = useSearchParams()
   const [products, setProducts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([])
-  const [selectedPriceRanges, setSelectedPriceRanges] = useState<string[]>([])
-  const [selectedPlantTypes, setSelectedPlantTypes] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
   const [sortBy, setSortBy] = useState("featured")
-  
-  // Carousel state
-  const [currentSlide, setCurrentSlide] = useState(0)
-  const [isAutoPlaying, setIsAutoPlaying] = useState(true)
+  const [page, setPage] = useState(1)
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...emptyFilters,
+    spaces: csv(params.get("space")),
+    functions: csv(params.get("function")),
+    care: csv(params.get("care")),
+    combosOnly: params.get("collection") === "combos",
+  }))
 
-  const heroSlides = [
-    {
-      image: "/images/Ekondo-110 2.webp",
-      badge: "",
-      title: "Handcrafted for Nature Lovers",
-      description: "Discover our curated collection of sustainable planters, tools, and accessories handmade by African artisans.",
-      showContent: true,
-      ctaText: "",
-      ctaLink: "",
-    },
-    {
-      image: "/images/Gift_plant.webp",
-      badge: "",
-      title: "",
-      description: "",
-      showContent: false,
-      ctaText: "Send a Gift",
-      ctaLink: "/gifting",
-    },
-    {
-      image: "/images/soilmate.webp",
-      badge: "",
-      title: "",
-      description: "",
-      showContent: false,
-      ctaText: "Find your Soilmate",
-      ctaLink: "https://v0-remix-of-plant-matching-app.vercel.app/",
-    },
-  ]
-
-  // Auto-play carousel
-  useEffect(() => {
-    if (!isAutoPlaying) return
-    
-    const interval = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % heroSlides.length)
-    }, 5000) // Change slide every 5 seconds
-
-    return () => clearInterval(interval)
-  }, [isAutoPlaying, heroSlides.length])
-
-  // Pause auto-play on hover
-  const handleMouseEnter = () => setIsAutoPlaying(false)
-  const handleMouseLeave = () => setIsAutoPlaying(true)
-
-  const goToSlide = (index: number) => {
-    setCurrentSlide(index)
-    setIsAutoPlaying(false)
-    setTimeout(() => setIsAutoPlaying(true), 3000) // Resume after 3 seconds
-  }
-
-  const nextSlide = () => {
-    setCurrentSlide((prev) => (prev + 1) % heroSlides.length)
-    setIsAutoPlaying(false)
-    setTimeout(() => setIsAutoPlaying(true), 3000)
-  }
-
-  const prevSlide = () => {
-    setCurrentSlide((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
-    setIsAutoPlaying(false)
-    setTimeout(() => setIsAutoPlaying(true), 3000)
-  }
-
-  // Refs for GSAP animations
-  const heroRef = useRef<HTMLDivElement>(null)
-  const heroContentRef = useRef<HTMLDivElement>(null)
-  const filterSidebarRef = useRef<HTMLDivElement>(null)
   const productGridRef = useRef<HTMLDivElement>(null)
-  const trustBadgesRef = useRef<HTMLDivElement>(null)
+
+  // Re-sync if the user clicks a different nav link while already on /retail
+  useEffect(() => {
+    setFilters({
+      ...emptyFilters,
+      spaces: csv(params.get("space")),
+      functions: csv(params.get("function")),
+      care: csv(params.get("care")),
+      combosOnly: params.get("collection") === "combos",
+    })
+    setPage(1)
+  }, [params])
+
+  // The homepage "Filter by …" chips use ?filter=size etc. — jump to that filter group.
+  useEffect(() => {
+    const target = params.get("filter")
+    if (!target || loading) return
+    const el = document.getElementById(`filter-${target}`) ?? document.getElementById("filters")
+    el?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [params, loading])
 
   useEffect(() => {
     async function fetchProducts() {
       try {
-        const { data, error } = await supabase
-          .from("products")
-          .select("*")
-          .order("id", { ascending: true })
-
+        const { data, error } = await supabase.from("products").select("*").order("id", { ascending: true })
         if (error) throw error
-        console.log("Fetched products from Supabase:", data)
-        setProducts(data || [])
-      } catch (error) {
-        console.error("Error fetching products:", error)
+        setProducts((data || []).filter((product: any) => !product.is_digital))
+      } catch (e) {
+        console.error("Error fetching products:", e)
+        setError("We couldn't load the shop right now. Please refresh and try again.")
       } finally {
         setLoading(false)
       }
     }
-
     fetchProducts()
   }, [])
 
-  // Hero section animations
-  useEffect(() => {
-    if (heroContentRef.current) {
-      const ctx = gsap.context(() => {
-        const tl = gsap.timeline({ defaults: { ease: "power3.out" } })
-        
-        tl.from(".hero-badge", {
-          opacity: 0,
-          y: 30,
-          duration: 0.6,
-        })
-        .from(".hero-title", {
-          opacity: 0,
-          y: 40,
-          duration: 0.8,
-        }, "-=0.3")
-        .from(".hero-description", {
-          opacity: 0,
-          y: 30,
-          duration: 0.6,
-        }, "-=0.4")
-        .from(".hero-buttons", {
-          opacity: 0,
-          y: 20,
-          duration: 0.6,
-        }, "-=0.3")
+  // Options that depend on the data (only shown when at least one product has a value)
+  const dynamicOptions = useMemo(() => {
+    const uniq = (key: string) =>
+      Array.from(new Set(products.map((p) => (p[key] ? String(p[key]) : "")).filter(Boolean))).sort()
+    return { sizes: uniq("size"), lights: uniq("light"), potColours: uniq("pot_colour") }
+  }, [products])
 
-        // Floating animation for hero section
-        gsap.to(heroRef.current, {
-          y: -10,
-          duration: 2,
-          repeat: -1,
-          yoyo: true,
-          ease: "power1.inOut",
-        })
-      }, heroContentRef)
+  const filtered = useMemo(() => {
+    return products.filter((p) => {
+      const tags = getTags(p)
+      const price = Number(p.price)
+      const any = (selected: string[], have: string[]) => selected.length === 0 || selected.some((s) => have.includes(s))
 
-      return () => ctx.revert()
-    }
-  }, [])
+      if (filters.combosOnly && !p.is_combo) return false
+      if (filters.categories.length && !filters.categories.includes(p.category)) return false
+      if (!any(filters.spaces, tags.spaces)) return false
+      if (!any(filters.functions, tags.functions)) return false
+      if (!any(filters.care, tags.care)) return false
+      if (filters.sizes.length && !filters.sizes.includes(String(p.size ?? ""))) return false
+      if (filters.lights.length && !filters.lights.includes(String(p.light ?? ""))) return false
+      if (filters.potColours.length && !filters.potColours.includes(String(p.pot_colour ?? ""))) return false
+      if (filters.prices.length) {
+        const ok = PRICE_RANGES.some((r) => filters.prices.includes(r.id) && r.test(price))
+        if (!ok) return false
+      }
+      return true
+    })
+  }, [products, filters])
 
-  // Filter sidebar animation
-  useEffect(() => {
-    if (filterSidebarRef.current && !loading) {
-      const ctx = gsap.context(() => {
-        gsap.from(filterSidebarRef.current, {
-          scrollTrigger: {
-            trigger: filterSidebarRef.current,
-            start: "top 80%",
-          },
-          x: -50,
-          opacity: 0,
-          duration: 0.8,
-          ease: "power3.out",
-        })
-      }, filterSidebarRef)
-
-      return () => ctx.revert()
-    }
-  }, [loading])
-
-  // Product grid animations
-  useEffect(() => {
-    if (productGridRef.current && !loading && products.length > 0) {
-      const ctx = gsap.context(() => {
-        gsap.from(".product-card", {
-          scrollTrigger: {
-            trigger: productGridRef.current,
-            start: "top 80%",
-            invalidateOnRefresh: true,
-          },
-          y: 60,
-          opacity: 0,
-          duration: 0.6,
-          stagger: 0.1,
-          ease: "power3.out",
-        })
-
-        // Hover animations for product cards
-        const cards = gsap.utils.toArray<HTMLElement>(".product-card")
-        cards.forEach((card) => {
-          card.addEventListener("mouseenter", () => {
-            gsap.to(card, {
-              y: -8,
-              scale: 1.02,
-              duration: 0.3,
-              ease: "power2.out",
-            })
-          })
-
-          card.addEventListener("mouseleave", () => {
-            gsap.to(card, {
-              y: 0,
-              scale: 1,
-              duration: 0.3,
-              ease: "power2.out",
-            })
-          })
-        })
-      }, productGridRef)
-
-      return () => ctx.revert()
-    }
-  }, [loading, products, selectedCategories, selectedPriceRanges, selectedPlantTypes, sortBy])
-
-  // Trust badges animation
-  useEffect(() => {
-    if (trustBadgesRef.current) {
-      const ctx = gsap.context(() => {
-        gsap.from(".trust-badge", {
-          scrollTrigger: {
-            trigger: trustBadgesRef.current,
-            start: "top 90%",
-          },
-          y: 30,
-          opacity: 0,
-          duration: 0.6,
-          stagger: 0.15,
-          ease: "power3.out",
-        })
-      }, trustBadgesRef)
-
-      return () => ctx.revert()
-    }
-  }, [])
-
-  // Filter products based on selected categories, price ranges, and plant types
-  const filteredProducts = products.filter(product => {
-    const categoryMatch = selectedCategories.length === 0 || selectedCategories.includes(product.category)
-
-    const priceMatch = selectedPriceRanges.length === 0 || selectedPriceRanges.some(range => {
-      switch (range) {
-        case "Under ₦10,000":
-          return product.price < 10000
-        case "₦10,000 - ₦15,000":
-          return product.price >= 10000 && product.price <= 15000
-        case "₦20,000 - ₦25,000":
-          return product.price >= 20000 && product.price <= 25000
+  const sorted = useMemo(() => {
+    const list = [...filtered]
+    list.sort((a, b) => {
+      switch (sortBy) {
+        case "newest":
+          return Number(!!b.new_arrival) - Number(!!a.new_arrival)
+        case "price-low":
+          return a.price - b.price
+        case "price-high":
+          return b.price - a.price
         default:
-          return true
+          return Number(!!b.featured) - Number(!!a.featured)
       }
     })
+    return list
+  }, [filtered, sortBy])
 
-    let productPlantTypes = product.plant_type || product.plantType;
-    
-    if (typeof productPlantTypes === 'string') {
-      try {
-        productPlantTypes = JSON.parse(productPlantTypes);
-      } catch {
-        productPlantTypes = [];
-      }
-    }
-    
-    if (!Array.isArray(productPlantTypes)) {
-      productPlantTypes = [];
-    }
+  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE))
+  const pageItems = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
-    const plantTypeMatch =
-      selectedPlantTypes.length === 0 ||
-      (product.category === "Plants" &&
-        productPlantTypes.length > 0 &&
-        selectedPlantTypes.some(type => productPlantTypes.includes(type)))
+  useEffect(() => {
+    setPage(1)
+  }, [filters, sortBy])
 
-    if (selectedPlantTypes.length > 0 && product.category === "Plants") {
-      console.log("Product:", product.name, "Plant Types:", productPlantTypes, "Selected:", selectedPlantTypes, "Match:", plantTypeMatch)
-    }
+  // Card entrance animation
+  useEffect(() => {
+    if (!productGridRef.current || loading) return
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        ".product-card",
+        { y: 30, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.5, stagger: 0.05, ease: "power2.out", overwrite: true }
+      )
+    }, productGridRef)
+    return () => ctx.revert()
+  }, [loading, page, filtered, sortBy])
 
-    const isPlantOrNoPlantTypeFilter = product.category !== "Plants" || selectedPlantTypes.length === 0 || plantTypeMatch
+  const toggle = (key: keyof Omit<Filters, "combosOnly">, value: string, checked: boolean) =>
+    setFilters((f) => ({
+      ...f,
+      [key]: checked ? [...(f[key] as string[]), value] : (f[key] as string[]).filter((v) => v !== value),
+    }))
 
-    return categoryMatch && priceMatch && isPlantOrNoPlantTypeFilter
-  })
+  // Chips showing what's currently applied
+  const activeChips: { key: keyof Omit<Filters, "combosOnly">; value: string; label: string }[] = [
+    ...filters.categories.map((v) => ({ key: "categories" as const, value: v, label: v })),
+    ...filters.spaces.map((v) => ({ key: "spaces" as const, value: v, label: labelFor(SPACE_OPTIONS, v) })),
+    ...filters.functions.map((v) => ({ key: "functions" as const, value: v, label: labelFor(FUNCTION_OPTIONS, v) })),
+    ...filters.care.map((v) => ({ key: "care" as const, value: v, label: labelFor(CARE_OPTIONS, v) })),
+    ...filters.sizes.map((v) => ({ key: "sizes" as const, value: v, label: v })),
+    ...filters.lights.map((v) => ({ key: "lights" as const, value: v, label: v })),
+    ...filters.potColours.map((v) => ({ key: "potColours" as const, value: v, label: `${v} pot` })),
+    ...filters.prices.map((v) => ({ key: "prices" as const, value: v, label: PRICE_RANGES.find((r) => r.id === v)?.label ?? v })),
+  ]
+  const hasFilters = activeChips.length > 0 || filters.combosOnly
 
-  // Sort products
-  const sortedProducts = [...filteredProducts].sort((a, b) => {
-    switch (sortBy) {
-      case "newest":
-        return (b.newArrival ? 1 : 0) - (a.newArrival ? 1 : 0)
-      case "price-low":
-        return a.price - b.price
-      case "price-high":
-        return b.price - a.price
-      case "popular":
-        return (b.featured ? 1 : 0) - (a.featured ? 1 : 0)
-      default:
-        return (b.featured ? 1 : 0) - (a.featured ? 1 : 0)
-    }
-  })
+  const heading = filters.combosOnly
+    ? "Plant Combos"
+    : filters.spaces.length === 1
+      ? `${labelFor(SPACE_OPTIONS, filters.spaces[0])} Plants`
+      : filters.functions.length === 1
+        ? labelFor(FUNCTION_OPTIONS, filters.functions[0])
+        : filters.care.length === 1
+          ? labelFor(CARE_OPTIONS, filters.care[0])
+          : "All Products"
 
-  const handleCategoryChange = (category: string, checked: boolean) => {
-    if (checked) {
-      setSelectedCategories(prev => [...prev, category])
-    } else {
-      setSelectedCategories(prev => prev.filter(c => c !== category))
-    }
-  }
-
-  const handlePriceRangeChange = (range: string, checked: boolean) => {
-    if (checked) {
-      setSelectedPriceRanges(prev => [...prev, range])
-    } else {
-      setSelectedPriceRanges(prev => prev.filter(r => r !== range))
-    }
-  }
-
-  const handlePlantTypeChange = (type: string, checked: boolean) => {
-    if (checked) {
-      setSelectedPlantTypes(prev => [...prev, type])
-    } else {
-      setSelectedPlantTypes(prev => prev.filter(t => t !== type))
-    }
-  }
+  const renderFilterPanel = (prefix: string) => (
+    <div className="space-y-6">
+      <FilterGroup onToggle={toggle} id="category" title="Category" prefix={prefix} stateKey="categories" selected={filters.categories}
+        options={CATEGORY_OPTIONS.map((c) => ({ value: c, label: c }))} />
+      <Separator />
+      <FilterGroup onToggle={toggle} id="space" title="Space" prefix={prefix} stateKey="spaces" selected={filters.spaces}
+        options={SPACE_OPTIONS.map((o) => ({ value: o.slug, label: o.label }))} />
+      <Separator />
+      <FilterGroup onToggle={toggle} id="function" title="Function" prefix={prefix} stateKey="functions" selected={filters.functions}
+        options={FUNCTION_OPTIONS.map((o) => ({ value: o.slug, label: o.label }))} />
+      <Separator />
+      <FilterGroup onToggle={toggle} id="care-level" title="Care level" prefix={prefix} stateKey="care" selected={filters.care}
+        options={CARE_OPTIONS.map((o) => ({ value: o.slug, label: o.label }))} />
+      {dynamicOptions.sizes.length > 0 && (
+        <>
+          <Separator />
+          <FilterGroup onToggle={toggle} id="size" title="Size" prefix={prefix} stateKey="sizes" selected={filters.sizes}
+            options={dynamicOptions.sizes.map((v) => ({ value: v, label: v }))} />
+        </>
+      )}
+      {dynamicOptions.lights.length > 0 && (
+        <>
+          <Separator />
+          <FilterGroup onToggle={toggle} id="light" title="Light" prefix={prefix} stateKey="lights" selected={filters.lights}
+            options={dynamicOptions.lights.map((v) => ({ value: v, label: v }))} />
+        </>
+      )}
+      {dynamicOptions.potColours.length > 0 && (
+        <>
+          <Separator />
+          <FilterGroup onToggle={toggle} id="pot-colour" title="Pot colour" prefix={prefix} stateKey="potColours" selected={filters.potColours}
+            options={dynamicOptions.potColours.map((v) => ({ value: v, label: v }))} />
+        </>
+      )}
+      <Separator />
+      <FilterGroup onToggle={toggle} id="price" title="Price" prefix={prefix} stateKey="prices" selected={filters.prices}
+        options={PRICE_RANGES.map((r) => ({ value: r.id, label: r.label }))} />
+      {hasFilters && (
+        <Button variant="outline" size="sm" className="w-full" onClick={() => setFilters(emptyFilters)}>
+          Clear all filters
+        </Button>
+      )}
+    </div>
+  )
 
   if (loading) {
     return (
@@ -352,221 +367,77 @@ export default function RetailPage() {
 
   return (
     <div className="flex flex-col">
-      {/* Hero Section Carousel */}
-      <section
-        ref={heroRef}
-        className="relative h-[60vh] sm:h-[70vh] md:h-[80vh] min-h-[320px] w-full overflow-hidden"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-      >
-        {/* Subtle gradient overlay */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/40 z-10 pointer-events-none" />
-
-        {/* Slides */}
-        <div className="relative w-full h-full">
-          {heroSlides.map((slide, index) => {
-            const isExternal = slide.ctaLink.startsWith("http")
-            const isRetail = slide.ctaLink === "/retail"
-            const isFirstSlide = slide.showContent
-
-            return (
-              <div
-                key={index}
-                className={`absolute inset-0 transition-opacity duration-1000 ${
-                  index === currentSlide ? "opacity-100 z-20" : "opacity-0 z-10"
-                }`}
-                aria-hidden={index !== currentSlide}
-              >
-                {/* Clickable wrapper for slides 2-4 (non-first slides) */}
-                {!isFirstSlide && (
-                  <>
-                    {isExternal ? (
-                      <a
-                        href={slide.ctaLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="absolute inset-0 block cursor-pointer"
-                      >
-                        <Image
-                          src={slide.image}
-                          alt={slide.ctaText || `Hero slide ${index + 1}`}
-                          fill
-                          priority={index === 0}
-                          className="object-contain md:object-cover w-full h-full"
-                        />
-                      </a>
-                    ) : !isRetail ? (
-                      <Link href={slide.ctaLink} className="absolute inset-0 block cursor-pointer">
-                        <Image
-                          src={slide.image}
-                          alt={slide.ctaText || `Hero slide ${index + 1}`}
-                          fill
-                          priority={index === 0}
-                          className="object-contain md:object-cover w-full h-full"
-                        />
-                      </Link>
-                    ) : (
-                      <div className="absolute inset-0">
-                        <Image
-                          src={slide.image}
-                          alt={slide.ctaText || `Hero slide ${index + 1}`}
-                          fill
-                          priority={index === 0}
-                          className="object-contain md:object-cover w-full h-full"
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* First slide with content and buttons (not clickable) */}
-                {isFirstSlide && (
-                  <>
-                    <div className="absolute inset-0">
-                      <Image
-                        src={slide.image}
-                        alt={slide.title}
-                        fill
-                        priority
-                        className="object-contain md:object-cover w-full h-full"
-                      />
-                    </div>
-
-                    {/* Content overlay */}
-                    <div className="container relative z-30 flex flex-col items-center justify-center h-full text-center px-4 pointer-events-none">
-                      <div ref={heroContentRef} className="max-w-3xl w-full">
-                        {slide.badge && (
-                          <Badge className="hero-badge mb-3 md:mb-4 organic-shape-soft bg-orange/20 text-white border-orange text-xs sm:text-sm pointer-events-none">
-                            {slide.badge}
-                          </Badge>
-                        )}
-                        <h1 className="hero-title text-2xl sm:text-3xl md:text-4xl lg:text-6xl font-bold mb-3 md:mb-4 text-white drop-shadow-lg leading-tight">
-                          Handcrafted for <span className="text-primary">Nature</span> Lovers
-                        </h1>
-                        <p className="hero-description text-sm sm:text-base md:text-lg lg:text-xl text-white mb-4 md:mb-6 lg:mb-8 drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
-                          {slide.description}
-                        </p>
-                        <div className="hero-buttons flex flex-wrap gap-2 sm:gap-3 justify-center pointer-events-auto">
-                          <Button size="sm" className="btn-gradient-clean text-sm sm:text-base sm:px-6 sm:py-3">
-                            Shop Best Sellers
-                          </Button>
-                          <Button size="sm" variant="outline" asChild className="bg-background text-sm sm:text-base sm:px-6 sm:py-3">
-                            <Link href="/gifting">View Gifts</Link>
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )
-          })}
+      {/* Sale banner */}
+      <section className="relative h-[38vh] min-h-[280px] w-full overflow-hidden">
+        <Image src="/images/Ekondo-110 2.webp" alt="Ekondo Christmas Sale" fill priority className="object-cover" />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/40 to-transparent" />
+        <div className={`${wrap} relative h-full flex items-center justify-between gap-6`}>
+          <div className="max-w-xl text-white">
+            <p className="text-xs sm:text-sm font-semibold tracking-wide mb-2">The Ekondo Christmas Sale</p>
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight mb-3">Shop Plants, Pots &amp; Gifts</h1>
+            <p className="text-sm sm:text-base">
+              Up to 50% off plant combos, gifts and more. Use code <span className="font-bold">EK2026</span> at checkout.
+            </p>
+          </div>
+          <div
+            className="hidden sm:flex shrink-0 h-28 w-28 md:h-32 md:w-32 rounded-full bg-[#c9574b] text-white shadow-xl flex-col items-center justify-center rotate-[8deg] ring-4 ring-white/30"
+            aria-label="Up to 50% off"
+          >
+            <span className="text-[10px] font-semibold tracking-wide">UP TO</span>
+            <span className="text-4xl font-extrabold leading-none">50%</span>
+            <span className="text-sm font-bold">OFF</span>
+          </div>
         </div>
+      </section>
 
-        {/* Navigation Arrows (smaller on mobile) */}
-        <button
-          onClick={prevSlide}
-          className="absolute left-3 top-1/2 -translate-y-1/2 z-40 bg-black/30 hover:bg-black/50 text-white p-2.5 md:p-3 rounded-full transition-all backdrop-blur-sm"
-          aria-label="Previous slide"
-        >
-          <ChevronLeft className="h-5 w-5 md:h-6 md:w-6" />
-        </button>
-        <button
-          onClick={nextSlide}
-          className="absolute right-3 top-1/2 -translate-y-1/2 z-40 bg-black/30 hover:bg-black/50 text-white p-2.5 md:p-3 rounded-full transition-all backdrop-blur-sm"
-          aria-label="Next slide"
-        >
-          <ChevronRight className="h-5 w-5 md:h-6 md:w-6" />
-        </button>
-
-        {/* Dots Indicator (smaller on mobile) */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex gap-2">
-          {heroSlides.map((_, index) => (
-            <button
-              key={index}
-              onClick={() => goToSlide(index)}
-              className={`rounded-full transition-all ${
-                index === currentSlide ? "h-2 w-8 bg-white" : "h-2 w-2 bg-white/50 hover:bg-white/75"
-              }`}
-              aria-label={`Go to slide ${index + 1}`}
-            />
+      {/* Trust strip */}
+      <section className="bg-primary/5 border-b">
+        <div className={`${wrap} py-4 grid grid-cols-2 lg:grid-cols-4 gap-y-3 lg:divide-x lg:divide-border`}>
+          {[
+            { icon: Leaf, text: "Healthy, curated plants" },
+            { icon: Truck, text: "Reliable delivery in Abuja" }, // only keep if ops can fulfil
+            { icon: Sprout, text: "Plant care support" },
+            { icon: Gift, text: "Gift-ready options" },
+          ].map(({ icon: Icon, text }) => (
+            <div key={text} className="flex items-center justify-center gap-2 px-3 text-sm font-medium">
+              <Icon className="h-5 w-5 text-primary shrink-0" strokeWidth={1.5} /> {text}
+            </div>
           ))}
         </div>
       </section>
 
-      {/* Filters and Products */}
-      <section className="py-16 md:py-24">
-        <div className="container px-4">
-          <div className="flex flex-col md:flex-row items-start justify-between mb-8 gap-4">
+      {/* Filters + products */}
+      <section className="py-10 md:py-14">
+        <div className={wrap}>
+          <div className="flex flex-col md:flex-row items-start md:items-end justify-between mb-6 gap-4">
             <div>
-              <h2 className="text-2xl md:text-3xl font-bold mb-2">All Products</h2>
-              <p className="text-muted-foreground">Handcrafted with love and care</p>
+              <h2 className="text-2xl md:text-3xl font-bold mb-1">{heading}</h2>
+              <p className="text-muted-foreground">
+                {sorted.length} {sorted.length === 1 ? "product" : "products"} · handcrafted with love and care
+              </p>
             </div>
 
-            <div className="flex items-center gap-4 w-full md:w-auto">
+            <div className="flex items-center gap-3 w-full md:w-auto">
               <Sheet>
                 <SheetTrigger asChild>
                   <Button variant="outline" className="md:hidden bg-transparent">
-                    <Filter className="h-4 w-4 mr-2" />
-                    Filters
+                    <Filter className="h-4 w-4 mr-2" /> Filters
+                    {hasFilters && <Badge className="ml-2 h-5 px-1.5">{activeChips.length + (filters.combosOnly ? 1 : 0)}</Badge>}
                   </Button>
                 </SheetTrigger>
-                <SheetContent side="left">
+                <SheetContent side="left" className="overflow-y-auto">
                   <SheetHeader>
                     <SheetTitle>Filter Products</SheetTitle>
-                    <SheetDescription>Narrow down your product search</SheetDescription>
+                    <SheetDescription>Narrow down your search</SheetDescription>
                   </SheetHeader>
                   <div className="py-4">
-                    <h3 className="font-medium mb-2">Categories</h3>
-                    <div className="space-y-2">
-                      {["Pots", "Plants", "Accessories", "Christmas"].map((category) => (
-                        <div key={category} className="flex items-center space-x-2">
-                          <Checkbox 
-                            id={`category-mobile-${category}`}
-                            checked={selectedCategories.includes(category)}
-                            onCheckedChange={(checked) => handleCategoryChange(category, checked as boolean)}
-                          />
-                          <Label htmlFor={`category-mobile-${category}`}>{category}</Label>
-                        </div>
-                      ))}
-                    </div>
-
-                    <Separator className="my-4" />
-
-                    <h3 className="font-medium mb-2">Price Range</h3>
-                    <div className="space-y-2">
-                      {["Under ₦10,000", "₦10,000 - ₦15,000", "₦20,000 - ₦25,000"].map((range) => (
-                        <div key={range} className="flex items-center space-x-2">
-                          <Checkbox 
-                            id={`price-mobile-${range}`}
-                            checked={selectedPriceRanges.includes(range)}
-                            onCheckedChange={(checked) => handlePriceRangeChange(range, checked as boolean)}
-                          />
-                          <Label htmlFor={`price-mobile-${range}`}>{range}</Label>
-                        </div>
-                      ))}
-                    </div>
-
-                    <Separator className="my-4" />
-                    <h3 className="font-medium mb-2">Plant Types</h3>
-                    <div className="space-y-2">
-                      {plantTypeOptions.map((type) => (
-                        <div key={type} className="flex items-center space-x-2">
-                          <Checkbox
-                            id={`planttype-mobile-${type}`}
-                            checked={selectedPlantTypes.includes(type)}
-                            onCheckedChange={(checked) => handlePlantTypeChange(type, checked as boolean)}
-                          />
-                          <Label htmlFor={`planttype-mobile-${type}`}>{type}</Label>
-                        </div>
-                      ))}
-                    </div>
+                    {renderFilterPanel("m")}
                   </div>
                 </SheetContent>
               </Sheet>
 
               <Select value={sortBy} onValueChange={setSortBy}>
-                <SelectTrigger className="w-full md:w-[180px]">
+                <SelectTrigger className="w-full md:w-[190px]">
                   <SelectValue placeholder="Sort by" />
                 </SelectTrigger>
                 <SelectContent>
@@ -574,201 +445,173 @@ export default function RetailPage() {
                   <SelectItem value="newest">Newest</SelectItem>
                   <SelectItem value="price-low">Price: Low to High</SelectItem>
                   <SelectItem value="price-high">Price: High to Low</SelectItem>
-                  <SelectItem value="popular">Most Popular</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
+          {/* Active filter chips */}
+          {hasFilters && (
+            <div className="flex flex-wrap items-center gap-2 mb-6">
+              {filters.combosOnly && (
+                <button
+                  onClick={() => setFilters((f) => ({ ...f, combosOnly: false }))}
+                  className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-3 py-1 text-sm"
+                >
+                  Combos only <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {activeChips.map((c) => (
+                <button
+                  key={`${c.key}-${c.value}`}
+                  onClick={() => toggle(c.key, c.value, false)}
+                  className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-3 py-1 text-sm"
+                >
+                  {c.label} <X className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-col md:flex-row gap-8">
-            {/* Desktop Filters Sidebar */}
-            <div ref={filterSidebarRef} className="hidden md:block w-64 shrink-0">
-              {/* keep sticky but allow internal scrolling when content is tall */}
-              <div
-                className="sticky top-24 pr-2"
-                style={{ maxHeight: "calc(100vh - 6rem)", overflow: "auto" }}
-              >
-                <Card className="border-none shadow-md orange-gradient">
+            {/* Desktop sidebar */}
+            <aside id="filters" className="hidden md:block w-64 shrink-0">
+              <div className="sticky top-24 pr-2" style={{ maxHeight: "calc(100vh - 7rem)", overflow: "auto" }}>
+                <Card className="border-none shadow-md">
                   <CardContent className="p-6">
                     <h3 className="font-bold text-lg mb-4">Filters</h3>
-
-                    <div className="space-y-6">
-                      <div>
-                        <h4 className="font-medium mb-3">Categories</h4>
-                        <div className="space-y-2">
-                          {["Pots", "Plants", "Accessories", "Christmas"].map((category) => (
-                            <div key={category} className="flex items-center space-x-2">
-                              <Checkbox 
-                                id={`category-${category}`}
-                                checked={selectedCategories.includes(category)}
-                                onCheckedChange={(checked) => handleCategoryChange(category, checked as boolean)}
-                              />
-                              <Label htmlFor={`category-${category}`} className="text-sm">
-                                {category}
-                              </Label>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <Separator />
-
-                      <div>
-                        <h4 className="font-medium mb-3">Price Range</h4>
-                        <div className="space-y-2">
-                          {["Under ₦10,000", "₦10,000 - ₦15,000", "₦20,000 - ₦25,000"].map((range) => (
-                            <div key={range} className="flex items-center space-x-2">
-                              <Checkbox 
-                                id={`price-${range}`}
-                                checked={selectedPriceRanges.includes(range)}
-                                onCheckedChange={(checked) => handlePriceRangeChange(range, checked as boolean)}
-                              />
-                              <Label htmlFor={`price-${range}`} className="text-sm">
-                                {range}
-                              </Label>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <Separator />
-                      <div>
-                        <h4 className="font-medium mb-3">Plant Types</h4>
-                        <div className="space-y-2">
-                          {plantTypeOptions.map((type) => (
-                            <div key={type} className="flex items-center space-x-2">
-                              <Checkbox
-                                id={`planttype-${type}`}
-                                checked={selectedPlantTypes.includes(type)}
-                                onCheckedChange={(checked) => handlePlantTypeChange(type, checked as boolean)}
-                              />
-                              <Label htmlFor={`planttype-${type}`} className="text-sm">
-                                {type}
-                              </Label>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <Separator />
-                    </div>
+                    {renderFilterPanel("d")}
                   </CardContent>
                 </Card>
               </div>
-            </div>
+            </aside>
 
-            {/* Product Grid */}
-            <div className="flex-1">
-              <div ref={productGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {sortedProducts.map((product) => (
-                  <Card key={product.id} className="product-card overflow-hidden border-none shadow-md card-organic">
-                    <Link href={`/retail/product/${product.id}`} className="relative block aspect-square">
-                      <Image
-                        src={product.image || "/placeholder.svg"}
-                        alt={product.name}
-                        fill
-                        className="object-cover image-clean transition-transform duration-300"
-                      />
-                      {product.discount && (
-                        <Badge className="absolute top-3 right-3 bg-destructive text-destructive-foreground organic-shape-soft">
-                          -{product.discount}%
-                        </Badge>
-                      )}
-                      {product.newArrival && (
-                        <Badge className="absolute top-3 right-3 bg-orange text-orange-foreground organic-shape-soft">
-                          New
-                        </Badge>
-                      )}
-                      {product.featured && !product.discount && !product.newArrival && (
-                        <Badge className="absolute top-3 right-3 bg-primary text-primary-foreground organic-shape-soft">
-                          Featured
-                        </Badge>
-                      )}
-                    </Link>
-                    <CardContent className="p-4">
-                      <div className="flex items-center gap-2 mb-2">
-                        <Badge variant="secondary" className="text-xs">
-                          {product.category}
-                        </Badge>
-                      </div>
-                      <Link href={`/retail/product/${product.id}`}>
-                        <h3 className="font-medium text-lg mb-1 hover:text-primary transition-colors line-clamp-1">
-                          {product.name}
-                        </h3>
-                      </Link>
-                      <p className="text-muted-foreground text-sm mb-3 line-clamp-1">{product.description}</p>
-                      <div className="flex justify-between items-center">
-                        <div>
-                          {product.discount ? (
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-lg text-primary">
-                                ₦{(product.price * (1 - product.discount / 100)).toLocaleString()}
-                              </span>
-                              <span className="text-sm text-muted-foreground line-through">
-                                ₦{product.price.toLocaleString()}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="font-bold text-lg">₦{product.price.toLocaleString()}</span>
-                          )}
-                        </div>
-                        <AddToCartButton
-                          product={product}
-                          size="sm"
-                          variant="outline"
-                          className="btn-gradient-clean"
-                        />
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-
-              {/* Pagination */}
-              <div className="flex justify-center mt-12">
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" disabled className="bg-transparent">
-                    Previous
-                  </Button>
-                  <Button size="sm" className="btn-gradient-clean">
-                    1
-                  </Button>
-                  <Button variant="outline" size="sm" className="bg-transparent">
-                    2
-                  </Button>
-                  <Button variant="outline" size="sm" className="bg-transparent">
-                    3
-                  </Button>
-                  <Button variant="outline" size="sm" className="bg-transparent">
-                    Next
+            {/* Grid */}
+            <div className="flex-1 min-w-0">
+              {error ? (
+                <p className="text-center text-muted-foreground py-16">{error}</p>
+              ) : pageItems.length === 0 ? (
+                <div className="text-center py-16">
+                  <p className="text-lg font-medium mb-2">No products match these filters</p>
+                  <p className="text-muted-foreground mb-4">Try removing a filter to see more.</p>
+                  <Button variant="outline" onClick={() => setFilters(emptyFilters)}>
+                    Clear all filters
                   </Button>
                 </div>
+              ) : (
+                <div ref={productGridRef} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                  {pageItems.map((product) => {
+                    const tags = getTags(product)
+                    const hasDiscount = Number(product.discount) > 0
+                    return (
+                      <Card key={product.id} className="product-card overflow-hidden border-none shadow-md card-organic">
+                        <Link href={`/retail/product/${product.id}`} className="relative block aspect-square">
+                          <Image
+                            src={product.image || "/placeholder.svg"}
+                            alt={product.name}
+                            fill
+                            className="object-cover image-clean"
+                          />
+                          {hasDiscount ? (
+                            <Badge className="absolute top-3 right-3 bg-destructive text-destructive-foreground">
+                              -{product.discount}%
+                            </Badge>
+                          ) : product.new_arrival ? (
+                            <Badge className="absolute top-3 right-3 bg-orange text-orange-foreground">New</Badge>
+                          ) : product.featured ? (
+                            <Badge className="absolute top-3 right-3 bg-primary text-primary-foreground">Featured</Badge>
+                          ) : null}
+                        </Link>
+                        <CardContent className="p-4">
+                          <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                            <Badge variant="secondary" className="text-xs">{product.category}</Badge>
+                            {tags.care.slice(0, 1).map((c) => (
+                              <Badge key={c} variant="outline" className="text-xs">{labelFor(CARE_OPTIONS, c)}</Badge>
+                            ))}
+                          </div>
+                          <Link href={`/retail/product/${product.id}`}>
+                            <h3 className="font-medium text-lg mb-1 hover:text-primary transition-colors line-clamp-1">
+                              {product.name}
+                            </h3>
+                          </Link>
+                          <p className="text-muted-foreground text-sm mb-3 line-clamp-1">{product.description}</p>
+                          <div className="flex justify-between items-center gap-2">
+                            {hasDiscount ? (
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-lg text-primary">
+                                  ₦{Math.round(product.price * (1 - product.discount / 100)).toLocaleString()}
+                                </span>
+                                <span className="text-sm text-muted-foreground line-through">
+                                  ₦{Number(product.price).toLocaleString()}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="font-bold text-lg">₦{Number(product.price).toLocaleString()}</span>
+                            )}
+                            <AddToCartButton product={product} size="sm" variant="outline" className="btn-gradient-clean" />
+                          </div>
+                        </CardContent>
+                      </Card>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex justify-center mt-12">
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" className="bg-transparent" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>
+                      Previous
+                    </Button>
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                      <Button
+                        key={n}
+                        size="sm"
+                        variant={n === page ? "default" : "outline"}
+                        className={n === page ? "btn-gradient-clean" : "bg-transparent"}
+                        onClick={() => setPage(n)}
+                      >
+                        {n}
+                      </Button>
+                    ))}
+                    <Button variant="outline" size="sm" className="bg-transparent" disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}>
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-12 rounded-xl bg-primary/5 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <p className="font-semibold">Not sure what to pick?</p>
+                  <p className="text-sm text-muted-foreground">Browse by space, function or care level, or send a plant as a gift.</p>
+                </div>
+                <Button asChild variant="outline" className="bg-transparent">
+                  <Link href="/gifting">
+                    Gifts &amp; plantable paper <ArrowRight className="ml-2 h-4 w-4" />
+                  </Link>
+                </Button>
               </div>
             </div>
-          </div>
-        </div>
-      </section>
-
-   
-
-      {/* Trust Badges */}
-      <section ref={trustBadgesRef} className="py-12 border-t orange-gradient">
-        <div className="container px-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
-            {[
-              { label: "Discount", value: "Orders ₦50,000+" },
-              { label: "Secure Payment", value: "100% Protected" },
-              { label: "Easy Returns", value: "30 Days" },
-              { label: "Support", value: "24/7 Help" },
-            ].map((item, index) => (
-              <div key={index} className="trust-badge">
-                <div className="font-bold text-lg mb-1">{item.label}</div>
-                <div className="text-sm text-muted-foreground">{item.value}</div>
-              </div>
-            ))}
           </div>
         </div>
       </section>
     </div>
+  )
+}
+
+// useSearchParams needs a Suspense boundary for `next build`
+export default function RetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        </div>
+      }
+    >
+      <RetailContent />
+    </Suspense>
   )
 }

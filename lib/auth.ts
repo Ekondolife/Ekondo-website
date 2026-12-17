@@ -1,60 +1,17 @@
-import { auth, db } from "@/lib/firebaseClient";
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from "firebase/auth";
-import { doc, setDoc, serverTimestamp, getDoc } from "firebase/firestore";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from "firebase/auth";
+import { auth } from "@/lib/firebaseClient";
+import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "@/lib/firebaseClient";
 
-export async function registerUser(
-  email: string,
-  password: string,
-  fullName: string,
-  phone?: string
-) {
-  try {
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    const user = userCredential.user;
-
-    await setDoc(doc(db, "users", user.uid), {
-      email,
-      fullName,
-      phone: phone || "",
-      profileImage: "", // Always use default avatar
-      createdAt: serverTimestamp(),
-    });
-
-    return user;
-  } catch (error) {
-    console.error("Error registering user:", error);
-    throw error;
-  }
+export async function registerUser(email: string, password: string, fullName: string, phone?: string) {
+  const credential = await createUserWithEmailAndPassword(auth, email, password);
+  await updateProfile(credential.user, { displayName: fullName });
+  await setDoc(doc(db, "users", credential.user.uid), {
+    uid: credential.user.uid, email: credential.user.email, fullName, phone: phone || "", createdAt: serverTimestamp(),
+  }, { merge: true });
+  return credential.user;
 }
 
 export async function loginUser(email: string, password: string) {
   return signInWithEmailAndPassword(auth, email, password);
-}
-
-export async function signInWithGoogle() {
-  try {
-    const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
-    const user = result.user;
-
-    // Check if user already exists in Firestore
-    const userRef = doc(db, "users", user.uid);
-    const userSnap = await getDoc(userRef);
-
-    if (!userSnap.exists()) {
-      // Create user document if it doesn't exist
-      await setDoc(userRef, {
-        email: user.email,
-        fullName: user.displayName || "",
-        phone: "",
-        profileImage: "", // We'll use default avatar
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    return user;
-  } catch (error) {
-    console.error("Error signing in with Google:", error);
-    throw error;
-  }
 }

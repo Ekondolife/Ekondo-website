@@ -3,7 +3,6 @@ import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle } from "lucide-react";
 import { useUser } from "@/components/user-provider";
-import { supabase } from "@/lib/supabaseClient";
 
 function PaymentSuccessContent() {
   const router = useRouter();
@@ -13,6 +12,7 @@ function PaymentSuccessContent() {
   const [successMessage, setSuccessMessage] = useState(
     "Thank you for your purchase! You will receive a confirmation email shortly."
   );
+  const [giftConfirmation, setGiftConfirmation] = useState<{ enabled: boolean; message: string | null; recipient: string | null } | null>(null);
 
   useEffect(() => {
     const processPayment = async () => {
@@ -41,6 +41,29 @@ function PaymentSuccessContent() {
       let nextPath = "/retail";
       let message =
         "Thank you for your purchase! You will receive a confirmation email shortly.";
+
+      if (reference) {
+        try {
+          const verifyResponse = await fetch(`/api/paystack/verify?reference=${encodeURIComponent(reference)}`);
+          const verified = await verifyResponse.json();
+          if (!verifyResponse.ok || !verified.ok) {
+            setSuccessMessage(verified.error || "We could not confirm this payment. Please contact support with your payment reference.");
+            setIsProcessing(false);
+            return;
+          }
+          if (verified.storefront && verified.order?.gift_note_enabled) {
+            setGiftConfirmation({ enabled: true, message: verified.order.gift_note_message, recipient: verified.order.gift_note_recipient });
+          }
+        } catch {
+          setSuccessMessage("We could not confirm this payment. Please refresh or contact support with your payment reference.");
+          setIsProcessing(false);
+          return;
+        }
+      } else {
+        setSuccessMessage("No payment reference was returned. Your order has not been confirmed.");
+        setIsProcessing(false);
+        return;
+      }
 
       if (isSummer && registrationId && reference) {
         const confirmRoute = isSummerProgramLagos
@@ -135,38 +158,6 @@ function PaymentSuccessContent() {
         }
       }
 
-      if (
-        !experienceId &&
-        !isSummer &&
-        !isHomegrown &&
-        !sessionStorage.getItem("serviceBookingData") &&
-        uid
-      ) {
-        const cartData = localStorage.getItem("ekondo-cart");
-        if (cartData) {
-          try {
-            const cartItems = JSON.parse(cartData);
-
-            for (const item of cartItems) {
-              await supabase.from("orders").insert([
-                {
-                  user_uid: uid,
-                  product_id: item.id,
-                  product_name: item.name,
-                  product_image: item.image || "/placeholder.svg",
-                  quantity: item.quantity,
-                  total_price: item.price * item.quantity,
-                  status: "completed",
-                },
-              ]);
-            }
-            console.log("Order recorded in Supabase");
-          } catch (error) {
-            console.error("Failed to record order in Supabase:", error);
-          }
-        }
-      }
-
       localStorage.removeItem("ekondo-cart");
       setSuccessMessage(message);
       setIsProcessing(false);
@@ -179,7 +170,7 @@ function PaymentSuccessContent() {
     };
 
     processPayment();
-  }, [router, searchParams, email, displayName, uid]);
+  }, [router, searchParams, email, displayName]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background">
@@ -191,6 +182,12 @@ function PaymentSuccessContent() {
           Payment Successful!
         </h1>
         <p className="text-lg mb-8 text-muted-foreground">{successMessage}</p>
+        {giftConfirmation?.enabled && (
+          <div className="mb-6 rounded-lg border bg-card p-4 text-left">
+            <p className="font-semibold">Gift note{giftConfirmation.recipient ? ` for ${giftConfirmation.recipient}` : ""}</p>
+            <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{giftConfirmation.message}</p>
+          </div>
+        )}
         {isProcessing && (
           <p className="text-sm text-muted-foreground mb-4">
             Processing your booking...

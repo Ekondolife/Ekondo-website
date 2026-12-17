@@ -164,7 +164,7 @@ Additional Message: ${formData.message || "None"}`,
           </div>
 
           {/* Info Card */}
-          <Card className="border-none shadow-lg rounded-lg p-10 h-fit sticky top-24">
+          <Card className="border-none shadow-lg rounded-lg p-4 sm:p-6 h-fit lg:sticky lg:top-24">
             <CardHeader>
               {space.featured && (
                 <div className="inline-block bg-primary/10 text-primary text-sm font-medium rounded-lg mb-4 p-4">

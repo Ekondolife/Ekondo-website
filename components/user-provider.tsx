@@ -1,6 +1,6 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { onAuthStateChanged, signOut as fbSignOut } from "firebase/auth";
+import { onAuthStateChanged, signOut as firebaseSignOut } from "firebase/auth";
 import { auth } from "@/lib/firebaseClient";
 
 type UserState = {
@@ -18,22 +18,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserState>(defaultState);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      if (!u) {
-        setUser({ uid: null, email: null, displayName: null, loading: false, signOut: async () => {} });
-        return;
-      }
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser({
-        uid: u.uid,
-        email: u.email,
-        displayName: u.displayName,
+        uid: u?.uid ?? null,
+        email: u?.email ?? null,
+        displayName: u?.displayName ?? null,
         loading: false,
         signOut: async () => {
-          await fbSignOut(auth);
+          await firebaseSignOut(auth);
         },
       });
     });
-    return () => unsub();
+    return unsubscribe;
   }, []);
 
   return <UserContext.Provider value={user}>{children}</UserContext.Provider>;

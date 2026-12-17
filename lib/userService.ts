@@ -1,5 +1,5 @@
 // lib/userService.ts
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebaseClient";
 
 export interface UserProfile {
@@ -41,7 +41,7 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
 export async function updateUserProfile(uid: string, data: { fullName?: string; phone?: string }) {
   try {
     const userRef = doc(db, "users", uid);
-    await updateDoc(userRef, data);
+    await setDoc(userRef, data, { merge: true });
     return true;
   } catch (error) {
     console.error("Error updating user data:", error);

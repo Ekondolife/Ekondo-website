@@ -1,0 +1,169 @@
+"use client"
+
+import { FormEvent, useEffect, useMemo, useState } from "react"
+import { onAuthStateChanged } from "firebase/auth"
+import { auth } from "@/lib/firebaseClient"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { useToast } from "@/components/ui/use-toast"
+
+type EventRow = {
+  id: number; title: string; slug: string; short_description: string; long_description: string
+  schedule_type: "one_time" | "recurring"; starts_at: string | null; ends_at: string | null; recurrence_text: string | null; venue: string; city: string
+  cover_image: string | null; ticket_price: number; ticket_capacity: number | null; tickets_sold: number
+  status: "draft" | "active" | "inactive"; featured: boolean; ticket_product_id: number | null
+}
+
+const blank = { title: "", slug: "", short_description: "", long_description: "", schedule_type: "one_time", starts_at: "", ends_at: "", recurrence_text: "", venue: "", city: "", cover_image: "", ticket_price: "0", ticket_capacity: "", status: "draft", featured: false, ticket_product_id: "" }
+
+export default function AdminEventsPage() {
+  const [rows, setRows] = useState<EventRow[]>([])
+  const [form, setForm] = useState<any>(blank)
+  const [editing, setEditing] = useState<number | null>(null)
+  const [search, setSearch] = useState("")
+  const [status, setStatus] = useState("all")
+  const [message, setMessage] = useState("Checking administrator access…")
+  const [busy, setBusy] = useState(false)
+  const [ordersByEvent, setOrdersByEvent] = useState<Record<number, any[]>>({})
+  const { toast } = useToast()
+
+  const notifyError = (title: string, error: unknown) => toast({
+    title,
+    description: error instanceof Error ? error.message : "Please try again.",
+    variant: "destructive",
+  })
+
+  const adminRequest = async (url: string, init: RequestInit = {}) => {
+    const user = auth.currentUser
+    if (!user) throw new Error("Sign in with your Firebase account first.")
+    const token = await user.getIdToken()
+    const headers = new Headers(init.headers)
+    headers.set("Authorization", `Bearer ${token}`)
+    if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json")
+    const response = await fetch(url, { ...init, headers })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || "Admin request failed.")
+    return result
+  }
+
+  const load = async () => {
+    try {
+      const result = await adminRequest("/api/admin/events")
+      setRows(result.events ?? []); setMessage("")
+    } catch (error: any) { setMessage(`Could not load events: ${error.message}`) }
+  }
+
+  useEffect(() => onAuthStateChanged(auth, (user) => {
+    if (user) void load()
+    else setMessage("Sign in with your Firebase account to manage events.")
+  }), [])
+
+  const visible = useMemo(() => rows.filter((row) =>
+    (status === "all" || row.status === status) && `${row.title} ${row.city} ${row.venue}`.toLowerCase().includes(search.toLowerCase())
+  ), [rows, search, status])
+
+  const setField = (key: string, value: any) => setForm((current: any) => ({ ...current, [key]: value }))
+  const edit = (row: EventRow) => {
+    setEditing(row.id)
+    setForm({ ...row, starts_at: row.starts_at?.slice(0, 16) ?? "", ends_at: row.ends_at?.slice(0, 16) ?? "", ticket_price: String(row.ticket_price), ticket_capacity: row.ticket_capacity == null ? "" : String(row.ticket_capacity), ticket_product_id: row.ticket_product_id == null ? "" : String(row.ticket_product_id) })
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true); setMessage("")
+    const start = form.starts_at ? new Date(form.starts_at) : null
+    const end = form.ends_at ? new Date(form.ends_at) : null
+    const price = Number(form.ticket_price)
+    const capacity = form.ticket_capacity === "" ? null : Number(form.ticket_capacity)
+    if ((form.schedule_type === "one_time" && !start) || (form.schedule_type === "recurring" && !form.recurrence_text.trim()) || (end && !start) || (start && end && end <= start) || !Number.isFinite(price) || price < 0 || (capacity != null && (!Number.isInteger(capacity) || capacity < 0))) {
+      const error = new Error("Choose one-time or recurring. One-time events need a start date; recurring events need recurrence text. The end must follow the start, and price and capacity must be zero or more.")
+      notifyError("Check the event details", error); setBusy(false); return
+    }
+    const payload = {
+      title: form.title.trim(), slug: form.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, ""),
+      short_description: form.short_description.trim(), long_description: form.long_description.trim(),
+      schedule_type: form.schedule_type,
+      starts_at: start?.toISOString() ?? null, ends_at: end?.toISOString() ?? null, recurrence_text: form.schedule_type === "recurring" ? form.recurrence_text.trim() : null,
+      venue: form.venue.trim(), city: form.city.trim(), cover_image: form.cover_image.trim() || null,
+      ticket_price: price, ticket_capacity: capacity, status: form.status, featured: Boolean(form.featured),
+      updated_at: new Date().toISOString(),
+    }
+    try {
+      await adminRequest("/api/admin/events", { method: editing ? "PATCH" : "POST", body: JSON.stringify(editing ? { ...payload, id: editing } : payload) })
+      setForm(blank); setEditing(null); await load()
+    } catch (error: any) { notifyError("Could not save the event", error) }
+    setBusy(false)
+  }
+
+  const uploadCover = async (file?: File) => {
+    if (!file) return
+    try {
+      const formData = new FormData(); formData.set("file", file)
+      const result = await adminRequest("/api/admin/events", { method: "PUT", body: formData })
+      setField("cover_image", result.url)
+    } catch (error: any) { notifyError("Image upload failed", error) }
+  }
+
+  const duplicate = (row: EventRow) => {
+    setEditing(null)
+    setForm({ ...row, id: undefined, title: `${row.title} (copy)`, slug: `${row.slug}-copy`, status: "draft", starts_at: row.starts_at?.slice(0, 16) ?? "", ends_at: row.ends_at?.slice(0, 16) ?? "", ticket_price: String(row.ticket_price), ticket_capacity: row.ticket_capacity == null ? "" : String(row.ticket_capacity), ticket_product_id: "" })
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const setEventStatus = async (row: EventRow) => {
+    const next = row.status === "active" ? "inactive" : "active"
+    try {
+      await adminRequest("/api/admin/events", { method: "PATCH", body: JSON.stringify({ id: row.id, status: next, updated_at: new Date().toISOString() }) })
+      await load()
+      toast({ title: next === "active" ? "Event activated" : "Event deactivated", description: `${row.title} is now ${next}.` })
+    } catch (error: any) { notifyError("Status update failed", error) }
+  }
+
+  const loadOrders = async (row: EventRow) => {
+    try { const result = await adminRequest(`/api/admin/events/${row.id}/orders`); setOrdersByEvent(current => ({ ...current, [row.id]: result.orders })) }
+    catch (error: any) { notifyError("Could not load ticket orders", error) }
+  }
+
+  const exportOrders = (row: EventRow) => {
+    const orders = ordersByEvent[row.id]
+    if (!orders) return
+    const columns = ["id", "customer_name", "customer_email", "customer_phone", "product_name", "quantity", "status", "total_price", "created_at"]
+    const escapeCsv = (value: any) => `"${String(value ?? "").replace(/"/g, '""')}"`
+    const csv = [columns.join(","), ...orders.map(order => columns.map(column => escapeCsv(order[column])).join(","))].join("\n")
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
+    const link = document.createElement("a"); link.href = url; link.download = `${row.slug}-ticket-orders.csv`; link.click(); URL.revokeObjectURL(url)
+  }
+
+  if (message && !rows.length) return <main className="container px-4 py-16"><h1 className="text-3xl font-bold mb-4">Events admin</h1><p role="status">{message}</p></main>
+
+  return <main className="container px-4 py-10 space-y-10">
+    <header><h1 className="text-3xl font-bold">Events admin</h1><p className="text-muted-foreground mt-2">Manage published experiences and ticket product links.</p></header>
+    {message && <p role="status" className="rounded bg-destructive/10 p-3">{message}</p>}
+    <form onSubmit={save} className="rounded-xl border p-6 grid gap-4 md:grid-cols-2">
+      <h2 className="md:col-span-2 text-xl font-semibold">{editing ? "Edit experience" : "Create experience"}</h2>
+      <div><Label>Title</Label><Input required value={form.title} onChange={e => setField("title", e.target.value)} /></div>
+      <div><Label>Slug</Label><Input required value={form.slug} onChange={e => setField("slug", e.target.value)} /></div>
+      <div className="md:col-span-2"><Label>Short description</Label><Input required value={form.short_description} onChange={e => setField("short_description", e.target.value)} /></div>
+      <div className="md:col-span-2"><Label>Long description</Label><textarea className="w-full rounded-md border bg-background p-3" rows={4} value={form.long_description} onChange={e => setField("long_description", e.target.value)} /></div>
+      <div><Label>Schedule</Label><select className="w-full rounded-md border bg-background p-2" value={form.schedule_type} onChange={e => { setField("schedule_type", e.target.value); if (e.target.value === "one_time") setField("recurrence_text", "") }}><option value="one_time">One-time event</option><option value="recurring">Recurring experience</option></select></div>
+      <div><Label>{form.schedule_type === "recurring" ? "Next start (optional)" : "Start date and time"}</Label><Input type="datetime-local" required={form.schedule_type === "one_time"} value={form.starts_at} onChange={e => setField("starts_at", e.target.value)} /></div>
+      <div><Label>End date and time (optional)</Label><Input type="datetime-local" value={form.ends_at} onChange={e => setField("ends_at", e.target.value)} /></div>
+      {form.schedule_type === "recurring" && <div><Label>Recurrence</Label><Input required placeholder="Every Friday" value={form.recurrence_text} onChange={e => setField("recurrence_text", e.target.value)} /></div>}
+      <div><Label>Venue</Label><Input required value={form.venue} onChange={e => setField("venue", e.target.value)} /></div>
+      <div><Label>City</Label><Input required value={form.city} onChange={e => setField("city", e.target.value)} /></div>
+      <div><Label>Ticket price (₦)</Label><Input required type="number" min="0" value={form.ticket_price} onChange={e => setField("ticket_price", e.target.value)} /></div>
+      <div><Label>Ticket capacity</Label><Input type="number" min="0" value={form.ticket_capacity} onChange={e => setField("ticket_capacity", e.target.value)} /></div>
+      <div className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground"><strong className="text-foreground">Digital ticket</strong><p>A separate “Events” digital product is created from this event automatically. It uses the ticket price above, works with the current cart and Paystack checkout, and does not appear in the plant catalogue.</p></div>
+      <div><Label>Status</Label><select className="w-full rounded-md border bg-background p-2" value={form.status} onChange={e => setField("status", e.target.value)}><option value="draft">Draft</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
+      <div className="flex items-center gap-2"><input id="featured" type="checkbox" checked={Boolean(form.featured)} onChange={e => setField("featured", e.target.checked)} /><Label htmlFor="featured">Feature on homepage</Label></div>
+      <div><Label>Cover image</Label><Input type="file" accept="image/*" onChange={e => void uploadCover(e.target.files?.[0])} />{form.cover_image && <img src={form.cover_image} alt="Cover preview" className="mt-2 h-24 rounded object-cover" />}</div>
+      <div className="md:col-span-2 flex gap-3"><Button disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Create experience"}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); setForm(blank) }}>Cancel edit</Button>}</div>
+    </form>
+    <section className="space-y-4">
+      <div className="flex flex-wrap gap-3"><Input className="max-w-sm" placeholder="Search events" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
+      <div className="overflow-x-auto rounded-xl border"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-3">Experience</th><th className="p-3">Date</th><th className="p-3">Tickets</th><th className="p-3">Status</th><th className="p-3">Actions</th></tr></thead><tbody>{visible.map(row => <tr className="border-b last:border-0" key={row.id}><td className="p-3"><strong>{row.title}</strong><div className="text-muted-foreground">{row.city} · {row.slug}</div></td><td className="p-3">{row.recurrence_text || (row.starts_at ? new Date(row.starts_at).toLocaleString() : "—")}</td><td className="p-3">{row.tickets_sold}{row.ticket_capacity == null ? "" : ` / ${row.ticket_capacity}`}</td><td className="p-3">{row.status}{row.featured ? " · featured" : ""}</td><td className="p-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => edit(row)}>Edit</Button><Button size="sm" variant="outline" onClick={() => duplicate(row)}>Duplicate</Button><Button size="sm" variant="outline" onClick={() => void setEventStatus(row)}>{row.status === "active" ? "Deactivate" : "Activate"}</Button><Button size="sm" variant="outline" onClick={() => void loadOrders(row)}>Orders</Button>{ordersByEvent[row.id] && <Button size="sm" variant="outline" onClick={() => exportOrders(row)}>Export CSV</Button>}</td></tr>)}</tbody></table></div>
+      {visible.filter(row => ordersByEvent[row.id]).map(row => <div key={`orders-${row.id}`} className="rounded-lg border p-4"><h3 className="font-semibold mb-3">Ticket orders: {row.title}</h3>{ordersByEvent[row.id].length === 0 ? <p className="text-muted-foreground">No orders found.</p> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b"><th className="p-2">Attendee</th><th className="p-2">Email</th><th className="p-2">Phone</th><th className="p-2">Status</th><th className="p-2">Quantity</th><th className="p-2">Total</th><th className="p-2">Date</th></tr></thead><tbody>{ordersByEvent[row.id].map(order => <tr key={order.id} className="border-b"><td className="p-2">{order.customer_name || order.product_name || order.id}</td><td className="p-2">{order.customer_email || "—"}</td><td className="p-2">{order.customer_phone || "—"}</td><td className="p-2">{order.status}</td><td className="p-2">{order.quantity}</td><td className="p-2">₦{Number(order.total_price).toLocaleString()}</td><td className="p-2">{order.created_at ? new Date(order.created_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</div>)}
+    </section>
+  </main>
+}

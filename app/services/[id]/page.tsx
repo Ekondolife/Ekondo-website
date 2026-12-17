@@ -172,7 +172,7 @@ export default function ServiceDetailPage({ params }: { params: { id: string } }
           </div>
 
           {/* Booking Card */}
-          <Card className="border-none shadow-lg organic-shape h-fit sticky top-24">
+          <Card className="border-none shadow-lg organic-shape h-fit lg:sticky lg:top-24">
             <CardHeader>
               <CardTitle className="font-serif text-2xl font-bold">{service.title}</CardTitle>
             </CardHeader>

@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
@@ -8,10 +9,26 @@ import { Separator } from "@/components/ui/separator"
 import { Minus, Plus, Trash2, ShoppingBag, ArrowRight } from "lucide-react"
 import { useCart } from "@/components/cart-context"
 import { useSyncCart } from "@/components/sync-cart-button"
+import { supabase } from "@/lib/supabaseClient"
+import { Input } from "@/components/ui/input"
 
 export default function CartPage() {
-  const { items: cartItems, updateQuantity, removeItem, subtotal, clearCart } = useCart()
+  const { items: cartItems, updateQuantity, removeItem, subtotal, clearCart, refreshProductData } = useCart()
   const { syncRemoveItem, syncUpdateQuantity } = useSyncCart()
+  const [discountCode, setDiscountCode] = useState("")
+  const [discountAmount, setDiscountAmount] = useState(0)
+  const [discountMessage, setDiscountMessage] = useState("")
+  const [checkingCode, setCheckingCode] = useState(false)
+  const cartIds = cartItems.map((item) => item.id).sort((a, b) => a - b).join(",")
+
+  useEffect(() => {
+    if (!cartIds) return
+    let cancelled = false
+    supabase.from("products").select("id,name,price,image,description,category,is_digital").in("id", cartIds.split(",").map(Number)).then(({ data, error }) => {
+      if (!cancelled && !error && data) refreshProductData(data as any)
+    })
+    return () => { cancelled = true }
+  }, [cartIds, refreshProductData])
 
   const handleRemoveItem = async (id: number) => {
     removeItem(id)
@@ -23,8 +40,20 @@ export default function CartPage() {
     await syncUpdateQuantity(id, quantity)
   }
 
-  const shipping = subtotal > 50000 ? 0 : 5000 // Free shipping over ₦50,000
-  const total = subtotal + shipping
+  const shipping: number = 0
+  const total = subtotal - discountAmount
+
+  const applyDiscount = async () => {
+    setCheckingCode(true)
+    try {
+      const response = await fetch("/api/discount", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: discountCode, items: cartItems.map(({ id, quantity }) => ({ id, quantity })) }) })
+      const result = await response.json()
+      setDiscountAmount(result.ok ? result.discountAmount : 0)
+      setDiscountMessage(result.ok ? `EK2026 applied at ${result.appliedPercent}%. The final total is verified again at checkout.` : result.error)
+      if (result.ok) localStorage.setItem("ekondo-discount-code", result.code)
+    } catch { setDiscountAmount(0); setDiscountMessage("Could not validate that code. Try again.") }
+    finally { setCheckingCode(false) }
+  }
 
   // Debug: Log cart items to console
   console.log("Cart items:", cartItems)
@@ -54,7 +83,7 @@ export default function CartPage() {
 
   return (
     <div className="container px-4 py-12 md:py-16">
-      <div className="flex justify-between items-center mb-8">
+      <div className="flex flex-col items-start gap-4 mb-8 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="font-serif text-3xl md:text-4xl font-bold">Shopping Cart</h1>
         {cartItems.length > 0 && (
           <Button 
@@ -79,11 +108,11 @@ export default function CartPage() {
                     <Image src={item.image || "/placeholder.svg"} alt={item.name} fill className="object-cover" />
                   </div>
 
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <div className="flex justify-between items-start mb-2">
-                      <div>
-                        <h3 className="font-medium">{item.name}</h3>
-                        <p className="text-sm text-muted-foreground">{item.description}</p>
+                      <div className="min-w-0">
+                        <h3 className="font-medium break-words">{item.name}</h3>
+                        <p className="text-sm text-muted-foreground break-words">{item.description}</p>
                       </div>
                       <Button
                         variant="ghost"
@@ -127,22 +156,32 @@ export default function CartPage() {
 
         {/* Order Summary */}
         <div>
-          <Card className="border-none shadow-lg  sticky top-24">
+          <Card className="border-none shadow-lg lg:sticky lg:top-24">
             <CardContent className="p-6">
               <h2 className="font-serif text-2xl font-bold mb-6">Order Summary</h2>
+
+              <div className="mb-5 space-y-2">
+                <label htmlFor="cart-discount" className="text-sm font-medium">Discount code</label>
+                <div className="flex gap-2">
+                  <Input id="cart-discount" className="min-w-0" value={discountCode} onChange={(event) => { setDiscountCode(event.target.value); setDiscountAmount(0); setDiscountMessage("") }} placeholder="EK2026" />
+                  <Button type="button" variant="outline" onClick={applyDiscount} disabled={!discountCode.trim() || checkingCode}>{checkingCode ? "Checking…" : "Apply"}</Button>
+                </div>
+                {discountMessage && <p role="status" className="text-xs text-muted-foreground">{discountMessage}</p>}
+              </div>
 
               <div className="space-y-3 mb-6">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Subtotal</span>
                   <span className="font-medium">₦{subtotal.toLocaleString()}</span>
                 </div>
+                {discountAmount > 0 && <div className="flex justify-between text-primary"><span>Discount</span><span>−₦{discountAmount.toLocaleString()}</span></div>}
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Shipping</span>
                   <span className="font-medium">{shipping === 0 ? "FREE" : `₦${shipping.toLocaleString()}`}</span>
                 </div>
                 {subtotal < 50000 && (
                   <div className="text-xs text-muted-foreground">
-                    Add ₦{(50000 - subtotal).toLocaleString()} more for free shipping!
+                    Shipping is calculated during checkout.
                   </div>
                 )}
               </div>
@@ -172,7 +211,6 @@ export default function CartPage() {
 
               <div className="space-y-3 text-sm text-muted-foreground">
                 <p>✓ Secure checkout</p>
-                <p>✓ Free returns within 30 days</p>
                 <p>✓ Plant care instructions included</p>
               </div>
             </CardContent>

@@ -2,9 +2,6 @@
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth } from "@/lib/firebaseClient";
-import { getUserProfile, updateUserProfile, UserProfile } from "@/lib/userService";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,10 +9,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { User, Package, Calendar, Heart, MapPin, Save, Loader2 } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast";
+import { onAuthStateChanged, updateProfile } from "firebase/auth";
+import { auth } from "@/lib/firebaseClient";
+import { getUserProfile, updateUserProfile } from "@/lib/userService";
 import { supabase } from "@/lib/supabaseClient";
 
+type AccountUser = { uid: string; email: string | null; fullName: string; phone: string };
+
 export default function AccountPage() {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<AccountUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
@@ -27,30 +29,19 @@ export default function AccountPage() {
   const { toast } = useToast();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        const profileData = await getUserProfile(firebaseUser.uid);
-        if (profileData) {
-          setUser({
-            ...profileData,
-            email: firebaseUser.email,
-          });
-          setFormData({
-            fullName: profileData.fullName || "",
-            phone: profileData.phone || "",
-          });
-          
-          // Fetch user orders from Supabase
-          fetchUserOrders(firebaseUser.uid);
-        }
-      } else {
-        setUser(null);
-        setOrders([]);
-      }
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (authUser) => {
+      if (!active) return;
+      if (authUser) {
+        const stored = await getUserProfile(authUser.uid);
+        const profile = { uid: authUser.uid, email: authUser.email ?? null, fullName: stored?.fullName || authUser.displayName || "", phone: stored?.phone || "" };
+        setUser(profile);
+        setFormData({ fullName: profile.fullName, phone: profile.phone });
+        fetchUserOrders(authUser.uid);
+      } else { setUser(null); setOrders([]); }
       setLoading(false);
     });
-
-    return () => unsubscribe();
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const fetchUserOrders = async (uid: string) => {
@@ -76,13 +67,12 @@ export default function AccountPage() {
     
     setSaving(true);
     try {
-      await updateUserProfile(user.uid, {
-        fullName: formData.fullName,
-        phone: formData.phone,
-      });
+      if (!auth.currentUser) throw new Error("Your Firebase session has expired.");
+      await updateProfile(auth.currentUser, { displayName: formData.fullName });
+      await updateUserProfile(auth.currentUser.uid, { fullName: formData.fullName, phone: formData.phone });
       
       // Update local user state
-      setUser((prev: UserProfile | null) => prev ? ({
+      setUser((prev: AccountUser | null) => prev ? ({
         ...prev,
         fullName: formData.fullName,
         phone: formData.phone,
@@ -125,7 +115,7 @@ export default function AccountPage() {
   return (
     <div className="container px-4 py-12 md:py-16">
       {/* Profile Header */}
-      <div className="flex items-center gap-6 mb-12">
+      <div className="flex items-center gap-4 sm:gap-6 mb-12">
         <div className="relative w-24 h-24 rounded-full overflow-hidden organic-shape">
           <Image 
             src={`https://ui-avatars.com/api/?name=${encodeURIComponent(user.fullName || user.email || "User")}&background=random`}
@@ -134,8 +124,8 @@ export default function AccountPage() {
             className="object-cover" 
           />
         </div>
-        <div>
-          <h1 className="font-serif text-3xl font-bold mb-1">{user.fullName || "Unnamed User"}</h1>
+        <div className="min-w-0">
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold mb-1 break-words">{user.fullName || "Unnamed User"}</h1>
           <p className="text-muted-foreground">{user.email || "No email"}</p>
           {user.phone && <p className="text-sm text-muted-foreground">{user.phone}</p>}
         </div>
@@ -176,10 +166,10 @@ export default function AccountPage() {
                       className="object-cover" 
                     />
                   </div>
-                  <div className="flex-1">
-                    <div className="flex justify-between items-start mb-2">
-                      <h3 className="font-medium text-lg">{order.product_name}</h3>
-                      <span className={`text-sm px-3 py-1 rounded  ${
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
+                      <h3 className="min-w-0 font-medium text-lg break-words">{order.product_name}</h3>
+                      <span className={`shrink-0 text-sm px-3 py-1 rounded  ${
                         order.status === "completed" ? "bg-green-100 text-green-700" : 
                         order.status === "pending" ? "bg-yellow-100 text-yellow-700" : 
                         "bg-gray-100 text-gray-700"

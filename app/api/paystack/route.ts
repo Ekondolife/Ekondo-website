@@ -2,7 +2,14 @@ import { NextResponse } from "next/server";
 
 export async function POST(request: Request) {
   try {
-    const { email, amount, experienceId, experienceName, ticketType, userId, registrationId, metadata: customerMetadata } = await request.json();
+    const body = await request.json();
+    if (Array.isArray(body.items)) {
+      const { initializeStorefrontPayment } = await import("./storefront");
+      const result = await initializeStorefrontPayment(body);
+      return NextResponse.json({ ok: true, data: result.data, orderId: result.orderId, total: result.total, discountAmount: result.discountAmount, discountStatus: result.discountStatus, appliedPercent: result.appliedPercent, plants: result.plants, marginCapped: result.marginCapped });
+    }
+
+    const { email, amount, experienceId, experienceName, ticketType, userId, registrationId, metadata: customerMetadata } = body;
 
     if (!process.env.PAYSTACK_SECRET_KEY) {
       throw new Error("PAYSTACK_SECRET_KEY not set");
@@ -61,6 +68,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, data });
   } catch (error: any) {
     console.error("💥 Paystack init error:", error);
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: false, error: error.message }, { status: Number(error.status) || 500 });
   }
 }

@@ -11,6 +11,6 @@ export async function getProducts() {
     throw error;
   }
   
-  return products || [];
+  return (products || []).filter((product: any) => !product.is_digital);
 }
 

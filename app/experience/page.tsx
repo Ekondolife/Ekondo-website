@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { experiences, getFeaturedExperiences } from "@/lib/experiences-data"
+import { supabase } from "@/lib/supabaseClient"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
 
@@ -17,13 +17,48 @@ gsap.registerPlugin(ScrollTrigger)
 export default function ExperiencePage() {
   const [typeFilter, setTypeFilter] = useState<string>("all")
   const [dateSort, setDateSort] = useState<string>("date")
+  const [experiences, setExperiences] = useState<any[]>([])
+  const [loadingEvents, setLoadingEvents] = useState(true)
+  const [eventsError, setEventsError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    supabase.from("events").select("*").eq("status", "active").order("featured", { ascending: false }).order("starts_at", { ascending: true }).then(({ data, error }) => {
+      if (!active) return
+      if (error) {
+        console.error("Unable to load events:", error)
+        setEventsError(`Could not load experiences: ${error.message}`)
+        setLoadingEvents(false)
+        return
+      }
+      const now = Date.now()
+      setExperiences((data ?? []).filter((event: any) => event.recurrence_text || !event.starts_at || new Date(event.ends_at || event.starts_at).getTime() >= now).map((event: any) => ({
+        id: event.slug,
+        title: event.title,
+        description: event.short_description,
+        longDescription: event.long_description,
+        date: event.recurrence_text || (event.starts_at ? new Date(event.starts_at).toLocaleDateString("en-NG", { dateStyle: "long" }) : "Schedule coming soon"),
+        sortDate: event.starts_at ? new Date(event.starts_at).getTime() : Number.MAX_SAFE_INTEGER,
+        time: event.starts_at ? new Date(event.starts_at).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" }) : "Check schedule",
+        location: [event.venue, event.city].filter(Boolean).join(", "),
+        price: Number(event.ticket_price || 0),
+        capacity: Number(event.ticket_capacity || 0),
+        spotsLeft: event.ticket_capacity == null ? null : Math.max(0, Number(event.ticket_capacity) - Number(event.tickets_sold || 0)),
+        type: "event",
+        image: event.cover_image || "/images/ekondo event.jpg",
+        featured: Boolean(event.featured),
+      })).sort((a: any, b: any) => a.sortDate - b.sortDate))
+      setLoadingEvents(false)
+    })
+    return () => { active = false }
+  }, [])
 
   // Refs for animations
   const heroRef = useRef<HTMLDivElement>(null)
   const featuredSectionRef = useRef<HTMLElement>(null)
   const allExperiencesSectionRef = useRef<HTMLElement>(null)
 
-  const featuredExperiences = getFeaturedExperiences()
+  const featuredExperiences = experiences.filter((experience) => experience.featured)
 
   const allExperiences = useMemo(() => {
     const filtered = experiences.filter((exp) => {
@@ -34,8 +69,7 @@ export default function ExperiencePage() {
     const getDatePriority = (dateStr: string): number => {
       if (!dateStr) return 999999
       const lower = dateStr.toLowerCase()
-      if (lower.includes("every friday")) return 0
-      if (lower.includes("on-demand")) return 2
+      if (lower.includes("every ")) return Number.MAX_SAFE_INTEGER - 1
       const parsed = Date.parse(dateStr)
       if (!Number.isNaN(parsed)) return parsed
       return 1
@@ -43,13 +77,13 @@ export default function ExperiencePage() {
 
     const sorted = [...filtered].sort((a, b) => {
       if (dateSort === "date") {
-        return getDatePriority(a.date) - getDatePriority(b.date)
+      return a.sortDate - b.sortDate || getDatePriority(a.date) - getDatePriority(b.date)
       }
       return 0
     })
 
     return sorted
-  }, [typeFilter, dateSort])
+  }, [experiences, typeFilter, dateSort])
 
 // Hero section animations
 useEffect(() => {
@@ -142,6 +176,9 @@ useEffect(() => {
       {/* Featured Experiences */}
       <section ref={featuredSectionRef} className="mb-24">
         <h2 className="featured-title font-serif text-2xl font-bold mb-8">Featured Experiences</h2>
+        {loadingEvents && <p className="text-muted-foreground">Loading experiences…</p>}
+        {!loadingEvents && featuredExperiences.length === 0 && <p className="text-muted-foreground">No upcoming featured experiences yet.</p>}
+        {eventsError && <p role="alert" className="mb-4 text-destructive">{eventsError}. Check the events table read policy and that the migration ran in this Supabase project.</p>}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
           {featuredExperiences.map((experience) => (
             <Card key={experience.id} className="featured-card group overflow-hidden border-none shadow-lg transition-transform duration-300 hover:-translate-y-2 hover:shadow-xl h-full flex flex-col">
@@ -182,7 +219,7 @@ useEffect(() => {
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Users className="h-4 w-4 text-primary" />
-                    <span>{experience.spotsLeft} spots left</span>
+                    <span>{experience.spotsLeft == null ? "Open booking" : `${experience.spotsLeft} spots left`}</span>
                   </div>
                 </div>
 
@@ -261,6 +298,9 @@ useEffect(() => {
             </Select>
           </div>
         </div>
+        {eventsError && <p role="alert" className="mb-4 text-destructive">{eventsError}</p>}
+
+        {!loadingEvents && allExperiences.length === 0 && <p className="text-muted-foreground mb-6">No upcoming experiences are available right now.</p>}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {allExperiences.map((experience) => (
@@ -277,7 +317,7 @@ useEffect(() => {
                     {experience.type}
                   </Badge>
                 </div>
-                {experience.spotsLeft <= 3 && (
+                {experience.spotsLeft != null && experience.spotsLeft <= 3 && (
                   <div className="absolute bottom-4 left-4">
                     <Badge variant="destructive" className="badge-animate">
                       Only {experience.spotsLeft} spots left!

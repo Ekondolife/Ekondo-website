@@ -80,7 +80,7 @@ export default function SpacesPage() {
   return (
     <div className="flex flex-col">
       {/* Hero Section */}
-      <section className="relative h-[60vh] min-h-[500px] w-full overflow-hidden">
+      <section className="relative h-[60vh] min-h-[400px] sm:min-h-[500px] w-full overflow-hidden">
         <div className="absolute inset-0 z-10"></div>
         <Image
           src="/images/ekondo event.jpg"

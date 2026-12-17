@@ -216,11 +216,11 @@ export function SearchDialog() {
       <DialogTrigger asChild>
         <Button
           variant="outline"
-          className="relative w-full md:w-64 justify-start text-sm text-muted-foreground bg-transparent rounded-md"
+          aria-label="Search products, articles, and experiences"
+          className="relative h-10 w-10 shrink-0 justify-center px-0 text-sm text-muted-foreground bg-transparent rounded-md md:w-64 md:justify-start md:px-4"
         >
-          <Search className="mr-2 h-4 w-4" />
+          <Search className="h-4 w-4 md:mr-2" />
           <span className="hidden md:inline-flex">Search products, articles...</span>
-          <span className="md:hidden">Search...</span>
           <kbd className="pointer-events-none absolute right-2 hidden h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium opacity-100 md:flex">
             <span className="text-xs">⌘</span>K
           </kbd>
@@ -345,7 +345,7 @@ export function SearchDialog() {
 
                 {!isSearching && results.length > 0 && (
                   <Tabs defaultValue="all" className="w-full">
-                    <TabsList className="grid w-full grid-cols-6 mb-4">
+                    <TabsList className="grid h-auto w-full grid-cols-2 mb-4 sm:grid-cols-3 lg:grid-cols-6">
                       <TabsTrigger value="all">All ({results.length})</TabsTrigger>
                       <TabsTrigger value="product">Products</TabsTrigger>
                       <TabsTrigger value="article">Articles</TabsTrigger>

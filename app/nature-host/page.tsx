@@ -130,7 +130,7 @@ export default function NatureHostPage() {
   return (
     <div className="flex flex-col">
       {/* Hero Section */}
-      <section ref={heroRef} className="relative h-[60vh] min-h-[500px] w-full overflow-hidden">
+      <section ref={heroRef} className="relative h-[60vh] min-h-[400px] sm:min-h-[500px] w-full overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-primary/20 to-background z-10"></div>
         <Image
           src="/images/two_girls.webp"

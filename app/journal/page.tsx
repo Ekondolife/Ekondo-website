@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import NewsletterSignup from "@/components/newsletter-signup"
 import gsap from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
-import { postsBySlug } from "./[slug]/page"
+import { postsBySlug } from "@/lib/journalPosts"
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -143,8 +143,8 @@ export default function JournalPage() {
                   className="object-cover"
                 />
               </div>
-              <CardContent className="p-16 flex flex-col justify-center">
-                <div className="flex items-center gap-2 mb-4">
+              <CardContent className="p-6 sm:p-8 md:p-16 flex flex-col justify-center">
+                <div className="flex flex-wrap items-center gap-2 mb-4">
                   <div className="bg-primary/10 text-primary text-xs font-medium px-3 py-1 rounded organic-shape">
                     Featured
                   </div>
@@ -154,7 +154,7 @@ export default function JournalPage() {
                 </div>
                 <h2 className="font-serif text-2xl md:text-3xl font-bold mb-4">{featuredPost.title}</h2>
                 <p className="text-muted-foreground mb-6">{featuredPost.excerpt}</p>
-                <div className="flex items-center gap-4 text-sm text-muted-foreground mb-6">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground mb-6">
                   <span>{featuredPost.author}</span>
                   <span>•</span>
                   <span>{featuredPost.date}</span>
@@ -250,7 +250,7 @@ export default function JournalPage() {
 
           {/* Pagination */}
           <div className="flex justify-center mt-12">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
                 variant="outline"
                 size="sm"

@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { createContext, useContext, useState, useEffect } from "react"
+import { createContext, useContext, useState, useEffect, useCallback } from "react"
 
 export interface CartItem {
   id: number
@@ -11,6 +11,7 @@ export interface CartItem {
   quantity: number
   image: string
   category?: string
+  is_digital?: boolean
 }
 
 interface CartContextType {
@@ -18,6 +19,7 @@ interface CartContextType {
   addItem: (item: Omit<CartItem, "quantity">) => void
   removeItem: (id: number) => void
   updateQuantity: (id: number, quantity: number) => void
+  refreshProductData: (products: Array<Pick<CartItem, "id" | "name" | "price" | "image" | "description" | "category" | "is_digital">>) => void
   clearCart: () => void
   itemCount: number
   subtotal: number
@@ -70,6 +72,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setItems((currentItems) => currentItems.map((item) => (item.id === id ? { ...item, quantity } : item)))
   }
 
+  const refreshProductData = useCallback((products: Array<Pick<CartItem, "id" | "name" | "price" | "image" | "description" | "category" | "is_digital">>) => {
+    const current = new Map(products.map((product) => [product.id, product]))
+    setItems((items) => items.filter((item) => current.has(item.id)).map((item) => ({ ...item, ...current.get(item.id)! })))
+  }, [])
+
   const clearCart = () => {
     setItems([])
   }
@@ -84,6 +91,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         addItem,
         removeItem,
         updateQuantity,
+        refreshProductData,
         clearCart,
         itemCount,
         subtotal,
