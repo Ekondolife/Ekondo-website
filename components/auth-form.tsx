@@ -21,6 +21,13 @@ export default function AuthForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [success, setSuccess] = useState("");
 
+  const nextPath = () => {
+    if (typeof window === "undefined") return "/";
+    const next = new URLSearchParams(window.location.search).get("next");
+    if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return "/";
+    return next;
+  };
+
   const mapAuthError = (err: any): string => {
     const code = err?.code || "";
     switch (code) {
@@ -57,12 +64,12 @@ export default function AuthForm() {
       if (isLogin) {
         await loginUser(email, password);
         setSuccess("Signed in successfully!");
-        setTimeout(() => router.push("/"), 1500);
+        setTimeout(() => router.push(nextPath()), 1500);
       } else {
         // ✅ Include fullname and phone in signup
         await registerUser(email, password, fullName, phone || "");
         setSuccess("Account created successfully!");
-        setTimeout(() => router.push("/"), 1500);
+        setTimeout(() => router.push(nextPath()), 1500);
       }
 
       setEmail("");

@@ -15,6 +15,9 @@ import Image from "next/image"
 import Link from "next/link"
 import { GIFT_NOTE_PRICE } from "@/lib/discount-calculator"
 import { supabase } from "@/lib/supabaseClient"
+import { useUser } from "@/components/user-provider"
+import { useToast } from "@/components/ui/use-toast"
+import { ToastAction } from "@/components/ui/toast"
 
 const nigerianStates = [
   "Abuja FCT", "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", 
@@ -97,6 +100,21 @@ export default function CheckoutPage() {
   const { items: cartItems, subtotal, addItem: addCartItem, clearCart, refreshProductData } = useCart()
   const router = useRouter()
   const searchParams = useSafeSearchParams()
+  const { uid, loading: authLoading } = useUser()
+  const { toast } = useToast()
+
+  const promptSignIn = () => {
+    const next = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/checkout"
+    toast({
+      title: "Sign in to place your order",
+      description: "Log in so we can attach this order to your account, then come back to pay.",
+      action: (
+        <ToastAction altText="Log in" asChild>
+          <Link href={`/login?next=${encodeURIComponent(next)}`}>Log in</Link>
+        </ToastAction>
+      ),
+    })
+  }
   
   const [tabValue, setTabValue] = useState("delivery")
   const [isProcessing, setIsProcessing] = useState(false)
@@ -352,6 +370,12 @@ export default function CheckoutPage() {
       return
     }
 
+    if (authLoading) return
+    if (!uid) {
+      promptSignIn()
+      return
+    }
+
     setIsProcessing(true)
     try {
       const res = await fetch("/api/paystack", {
@@ -360,6 +384,7 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           email: digitalOnly || tabValue === "delivery" ? deliveryData.email : "pickup@ekondolife.com",
           amount: total,
+          userUid: uid,
           items: cartItems.map(({ id, quantity }) => ({ id, quantity })),
           discountCode: discountQuote ? discountCode : "",
           giftNoteEnabled: effectiveGiftNoteEnabled,
@@ -372,6 +397,10 @@ export default function CheckoutPage() {
       })
       const data = await res.json()
 
+      if (res.status === 401) {
+        promptSignIn()
+        return
+      }
       if (!data.ok) throw new Error(data.error || "Payment init failed")
 
       window.location.href = data.data.data.authorization_url
@@ -801,7 +830,7 @@ export default function CheckoutPage() {
                   size="lg"
                   className="w-full btn-gradient-clean"
                   onClick={handleCheckout}
-                  disabled={isProcessing || (digitalOnly ? !(deliveryData.email && deliveryData.firstName && deliveryData.lastName && deliveryData.phone) : tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
+                  disabled={isProcessing || authLoading || (digitalOnly ? !(deliveryData.email && deliveryData.firstName && deliveryData.lastName && deliveryData.phone) : tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
                 >
                   {isProcessing ? (
                     <>

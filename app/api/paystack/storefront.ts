@@ -3,6 +3,7 @@ import { calculateDiscount, getDiscountCodeStatus, GIFT_NOTE_PRICE, type Discoun
 
 type RequestBody = {
   email?: string
+  userUid?: string
   items?: Array<{ id: number; quantity: number }>
   discountCode?: string
   giftNoteEnabled?: boolean
@@ -100,8 +101,12 @@ export async function initializeStorefrontPayment(body: RequestBody) {
   const total = Math.max(0, subtotal - result.discountAmount + (giftNoteEnabled ? GIFT_NOTE_PRICE : 0) + shipping)
   const status = codeMessage ?? (code ? result.codeStatus : "not_entered")
 
+  const userUid = String(body.userUid ?? "").trim().slice(0, 128)
+  if (!userUid) throw new StorefrontRequestError("Sign in to place your order.", 401)
+
   const first = lines[0] as any
   const orderPayload = {
+    user_uid: userUid,
     customer_email: String(body.email ?? "").trim().slice(0, 254),
     customer_name: messageOnly(`${body.metadata?.firstName ?? ""} ${body.metadata?.lastName ?? ""}`).slice(0, 120),
     customer_phone: String(body.metadata?.phone ?? "").replace(/[^0-9+ ()-]/g, "").slice(0, 40),
