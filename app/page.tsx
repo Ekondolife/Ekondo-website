@@ -5,6 +5,8 @@ import {
   ArrowRight,
   CalendarDays,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   Droplets,
   Feather,
   FileText,
@@ -53,10 +55,14 @@ const WHATSAPP_URL = "https://wa.me/2349129937792"
 const heroSlides = [
   {
     promo: true,
+    festival: true,
     image: "/images/southside-calabar.PNG",
     title: "Southside Festival, Calabar",
     link: "/experience/southside-festival-calabar",
   },
+  { promo: true, image: "/images/homepage.webp", title: "Bring Nature Home This Season.", link: "/" },
+  { promo: true, image: "/images/Gift_plant.webp", title: "Gift a plant", link: "/gifting" },
+  { promo: true, image: "/images/soilmate.webp", title: "Find your Soilmate", link: "/" },
 ]
 
 const trustItems = [
@@ -238,6 +244,8 @@ const money = (n: number) => `₦${n.toLocaleString()}`
  * Page
  * ------------------------------------------------------------------------- */
 export default function Home() {
+  const [currentSlide, setCurrentSlide] = useState(0)
+  const [isAutoPlaying, setIsAutoPlaying] = useState(true)
   const [events, setEvents] = useState<any[]>([])
   // Live prices from Supabase (falls back to the static prices above if the request fails)
   const [livePrices, setLivePrices] = useState<Record<number, number>>({})
@@ -258,6 +266,32 @@ export default function Home() {
         })))
       })
   }, [])
+
+  // Auto-play carousel
+  useEffect(() => {
+    if (!isAutoPlaying) return
+    const interval = setInterval(() => {
+      setCurrentSlide((prev) => (prev + 1) % heroSlides.length)
+    }, 6000)
+    return () => clearInterval(interval)
+  }, [isAutoPlaying])
+
+  const pauseThenResume = () => {
+    setIsAutoPlaying(false)
+    setTimeout(() => setIsAutoPlaying(true), 3000)
+  }
+  const goToSlide = (index: number) => {
+    setCurrentSlide(index)
+    pauseThenResume()
+  }
+  const nextSlide = () => {
+    setCurrentSlide((prev) => (prev + 1) % heroSlides.length)
+    pauseThenResume()
+  }
+  const prevSlide = () => {
+    setCurrentSlide((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
+    pauseThenResume()
+  }
 
   // GSAP animations
   useEffect(() => {
@@ -320,14 +354,19 @@ export default function Home() {
       {/* 01 — Hero ------------------------------------------------------- */}
       <section
         className="relative h-[68vh] sm:h-[70vh] md:h-[78vh] min-h-[420px] w-full overflow-hidden"
+        onMouseEnter={() => setIsAutoPlaying(false)}
+        onMouseLeave={() => setIsAutoPlaying(true)}
       >
         <div className="relative w-full h-full">
-          {heroSlides.map((slide) => (
+          {heroSlides.map((slide, index) => (
             <div
-              key={slide.title}
-              className="absolute inset-0 transition-opacity duration-1000 opacity-100 z-20"
+              key={index}
+              className={`absolute inset-0 transition-opacity duration-1000 ${
+                index === currentSlide ? "opacity-100 z-20" : "opacity-0 z-10 pointer-events-none"
+              }`}
+              aria-hidden={index !== currentSlide}
             >
-              {slide.promo ? (
+              {slide.festival ? (
                 <>
                   <Image src={slide.image} alt={slide.title} fill priority className="object-cover" />
                   <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/35 to-transparent md:to-transparent pointer-events-none" />
@@ -341,33 +380,106 @@ export default function Home() {
                         {slide.title}
                       </h1>
                       <p className="text-base sm:text-lg mb-7 js-hero-title">
-                        Experience the Southside Festival in Calabar.
-                        <span className="block mt-1 text-sm font-semibold">Tickets are ₦5,000.</span>
+                        Tickets are ₦5,000.
                       </p>
                       <div className="flex flex-wrap gap-3 js-hero-title">
-                        <Button asChild size="lg" className="btn-gradient-clean js-hover">
+                        <Button
+                          asChild
+                          size="lg"
+                          className="border border-[#758176] text-white transition-[filter,transform] duration-200 hover:-translate-y-px hover:brightness-105"
+                          style={{
+                            backgroundImage: "linear-gradient(170deg, #526357 0%, #39463c 100%)",
+                            boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.12)",
+                          }}
+                        >
                           <Link href={slide.link}>
-                            Get tickets · ₦5,000 <ArrowRight className="ml-2 h-4 w-4" />
+                            Get tickets <ArrowRight className="ml-2 h-4 w-4" />
                           </Link>
                         </Button>
                       </div>
                     </div>
                   </div>
                 </>
+              ) : slide.promo ? (
+                <>
+                  <Image src={slide.image} alt="Ekondo Christmas Sale" fill priority className="object-cover" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/35 to-transparent md:to-transparent pointer-events-none" />
+
+                  <div className={`${wrap} relative h-full flex items-center`}>
+                    <div className="max-w-xl text-white">
+                      <p className="text-xs sm:text-sm font-semibold tracking-wide mb-3 js-hero-title">
+                        The Ekondo Christmas Sale
+                      </p>
+                      <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] drop-shadow-lg mb-4 js-hero-title">
+                        {slide.title}
+                      </h1>
+                      <p className="text-base sm:text-lg mb-7 js-hero-title">
+                        Up to 50% off plant combos, gifts and more.
+                        <span className="block mt-1 text-sm font-semibold">Use code EK2026 at checkout.</span>
+                      </p>
+                      <div className="flex flex-wrap gap-3 js-hero-title">
+                        <Button asChild size="lg" className="btn-gradient-clean js-hover">
+                          <Link href="/retail">
+                            Shop Plants <ArrowRight className="ml-2 h-4 w-4" />
+                          </Link>
+                        </Button>
+                        <Button
+                          asChild
+                          size="lg"
+                          variant="outline"
+                          className="bg-white/95 text-gray-900 hover:bg-white hover:text-gray-900 dark:bg-white/95 dark:text-gray-900 dark:hover:bg-white dark:hover:text-gray-900 border-transparent js-hover"
+                        >
+                          <Link href="/retail?collection=combos">Explore Plant Combos</Link>
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="absolute z-30 right-5 bottom-16 md:right-[8%] md:bottom-[22%] h-24 w-24 md:h-36 md:w-36 rounded-full bg-[#c9574b] text-white shadow-xl flex flex-col items-center justify-center rotate-[8deg] ring-4 ring-white/30"
+                    aria-label="Up to 50% off"
+                  >
+                    <span className="text-[10px] md:text-xs font-semibold tracking-wide">UP TO</span>
+                    <span className="text-3xl md:text-5xl font-extrabold leading-none">50%</span>
+                    <span className="text-xs md:text-base font-bold tracking-wide">OFF</span>
+                  </div>
+                </>
               ) : (
                 <ClickableSlide link={slide.link}>
-                  <Image
-                    src={slide.image}
-                    alt={slide.title}
-                    fill
-                    className="object-contain md:object-cover w-full h-full"
-                  />
+                  <Image src={slide.image} alt={slide.title} fill className="object-contain md:object-cover w-full h-full" />
                 </ClickableSlide>
               )}
             </div>
           ))}
         </div>
 
+        <button
+          onClick={prevSlide}
+          className="absolute left-3 top-1/2 -translate-y-1/2 z-40 bg-black/30 hover:bg-black/50 text-white p-2.5 md:p-3 rounded-full transition-all backdrop-blur-sm"
+          aria-label="Previous slide"
+        >
+          <ChevronLeft className="h-5 w-5 md:h-6 md:w-6" />
+        </button>
+        <button
+          onClick={nextSlide}
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-40 bg-black/30 hover:bg-black/50 text-white p-2.5 md:p-3 rounded-full transition-all backdrop-blur-sm"
+          aria-label="Next slide"
+        >
+          <ChevronRight className="h-5 w-5 md:h-6 md:w-6" />
+        </button>
+
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex gap-2">
+          {heroSlides.map((_, index) => (
+            <button
+              key={index}
+              onClick={() => goToSlide(index)}
+              className={`rounded-full transition-all ${
+                index === currentSlide ? "h-2 w-8 bg-white" : "h-2 w-2 bg-white/50 hover:bg-white/75"
+              }`}
+              aria-label={`Go to slide ${index + 1}`}
+            />
+          ))}
+        </div>
       </section>
 
       {/* 02 — Trust strip ------------------------------------------------ */}
