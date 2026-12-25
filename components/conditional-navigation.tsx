@@ -8,7 +8,7 @@ export default function ConditionalNavigation() {
   const pathname = usePathname();
   
   // Don't show navigation on login page
-  if (pathname === "/login") {
+  if (pathname === "/login" || pathname.startsWith("/admin")) {
     return null;
   }
   

@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/components/ui/use-toast"
+import AdminShell from "@/components/admin-shell"
+import Link from "next/link"
 
 type EventRow = {
   id: number; title: string; slug: string; short_description: string; long_description: string
@@ -135,12 +137,20 @@ export default function AdminEventsPage() {
     const link = document.createElement("a"); link.href = url; link.download = `${row.slug}-ticket-orders.csv`; link.click(); URL.revokeObjectURL(url)
   }
 
-  if (message && !rows.length) return <main className="container px-4 py-16"><h1 className="text-3xl font-bold mb-4">Events admin</h1><p role="status">{message}</p></main>
+  if (message && !rows.length) return (
+    <AdminShell title="Events" description="Manage published experiences and the ticket products linked to them.">
+      <div className="rounded-xl border bg-white px-6 py-16 text-center shadow-sm">
+        <p role="status" className="text-stone-600">{message}</p>
+        {message.toLowerCase().includes("sign in") && <Button asChild className="mt-4 bg-[#143028] hover:bg-[#1d4638]"><Link href="/login?next=/admin/events">Log in</Link></Button>}
+      </div>
+    </AdminShell>
+  )
 
-  return <main className="container px-4 py-10 space-y-10">
-    <header><h1 className="text-3xl font-bold">Events admin</h1><p className="text-muted-foreground mt-2">Manage published experiences and ticket product links.</p></header>
-    {message && <p role="status" className="rounded bg-destructive/10 p-3">{message}</p>}
-    <form onSubmit={save} className="rounded-xl border p-6 grid gap-4 md:grid-cols-2">
+  return (
+    <AdminShell title="Events" description="Manage published experiences and the ticket products linked to them.">
+    <div className="space-y-8">
+    {message && <p role="status" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{message}</p>}
+    <form onSubmit={save} className="grid gap-4 rounded-xl border bg-white p-6 shadow-sm md:grid-cols-2">
       <h2 className="md:col-span-2 text-xl font-semibold">{editing ? "Edit experience" : "Create experience"}</h2>
       <div><Label>Title</Label><Input required value={form.title} onChange={e => setField("title", e.target.value)} /></div>
       <div><Label>Slug</Label><Input required value={form.slug} onChange={e => setField("slug", e.target.value)} /></div>
@@ -161,9 +171,11 @@ export default function AdminEventsPage() {
       <div className="md:col-span-2 flex gap-3"><Button disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Create experience"}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); setForm(blank) }}>Cancel edit</Button>}</div>
     </form>
     <section className="space-y-4">
-      <div className="flex flex-wrap gap-3"><Input className="max-w-sm" placeholder="Search events" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
-      <div className="overflow-x-auto rounded-xl border"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-3">Experience</th><th className="p-3">Date</th><th className="p-3">Tickets</th><th className="p-3">Status</th><th className="p-3">Actions</th></tr></thead><tbody>{visible.map(row => <tr className="border-b last:border-0" key={row.id}><td className="p-3"><strong>{row.title}</strong><div className="text-muted-foreground">{row.city} · {row.slug}</div></td><td className="p-3">{row.recurrence_text || (row.starts_at ? new Date(row.starts_at).toLocaleString() : "—")}</td><td className="p-3">{row.tickets_sold}{row.ticket_capacity == null ? "" : ` / ${row.ticket_capacity}`}</td><td className="p-3">{row.status}{row.featured ? " · featured" : ""}</td><td className="p-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => edit(row)}>Edit</Button><Button size="sm" variant="outline" onClick={() => duplicate(row)}>Duplicate</Button><Button size="sm" variant="outline" onClick={() => void setEventStatus(row)}>{row.status === "active" ? "Deactivate" : "Activate"}</Button><Button size="sm" variant="outline" onClick={() => void loadOrders(row)}>Orders</Button>{ordersByEvent[row.id] && <Button size="sm" variant="outline" onClick={() => exportOrders(row)}>Export CSV</Button>}</td></tr>)}</tbody></table></div>
-      {visible.filter(row => ordersByEvent[row.id]).map(row => <div key={`orders-${row.id}`} className="rounded-lg border p-4"><h3 className="font-semibold mb-3">Ticket orders: {row.title}</h3>{ordersByEvent[row.id].length === 0 ? <p className="text-muted-foreground">No orders found.</p> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b"><th className="p-2">Attendee</th><th className="p-2">Email</th><th className="p-2">Phone</th><th className="p-2">Status</th><th className="p-2">Quantity</th><th className="p-2">Total</th><th className="p-2">Date</th></tr></thead><tbody>{ordersByEvent[row.id].map(order => <tr key={order.id} className="border-b"><td className="p-2">{order.customer_name || order.product_name || order.id}</td><td className="p-2">{order.customer_email || "—"}</td><td className="p-2">{order.customer_phone || "—"}</td><td className="p-2">{order.status}</td><td className="p-2">{order.quantity}</td><td className="p-2">₦{Number(order.total_price).toLocaleString()}</td><td className="p-2">{order.created_at ? new Date(order.created_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</div>)}
+      <div className="flex flex-wrap gap-3"><Input className="max-w-sm bg-white" placeholder="Search events" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
+      <div className="overflow-x-auto rounded-xl border bg-white shadow-sm"><table className="w-full text-sm"><thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500"><tr className="border-b text-left"><th className="p-3 font-medium">Experience</th><th className="p-3 font-medium">Date</th><th className="p-3 font-medium">Tickets</th><th className="p-3 font-medium">Status</th><th className="p-3 font-medium">Actions</th></tr></thead><tbody>{visible.map(row => <tr className="border-b last:border-0" key={row.id}><td className="p-3"><strong>{row.title}</strong><div className="text-muted-foreground">{row.city} · {row.slug}</div></td><td className="p-3">{row.recurrence_text || (row.starts_at ? new Date(row.starts_at).toLocaleString() : "—")}</td><td className="p-3">{row.tickets_sold}{row.ticket_capacity == null ? "" : ` / ${row.ticket_capacity}`}</td><td className="p-3">{row.status}{row.featured ? " · featured" : ""}</td><td className="p-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => edit(row)}>Edit</Button><Button size="sm" variant="outline" onClick={() => duplicate(row)}>Duplicate</Button><Button size="sm" variant="outline" onClick={() => void setEventStatus(row)}>{row.status === "active" ? "Deactivate" : "Activate"}</Button><Button size="sm" variant="outline" onClick={() => void loadOrders(row)}>Orders</Button>{ordersByEvent[row.id] && <Button size="sm" variant="outline" onClick={() => exportOrders(row)}>Export CSV</Button>}</td></tr>)}</tbody></table></div>
+      {visible.filter(row => ordersByEvent[row.id]).map(row => <div key={`orders-${row.id}`} className="rounded-xl border bg-white p-4 shadow-sm"><h3 className="font-semibold mb-3">Ticket orders: {row.title}</h3>{ordersByEvent[row.id].length === 0 ? <p className="text-muted-foreground">No orders found.</p> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b"><th className="p-2">Attendee</th><th className="p-2">Email</th><th className="p-2">Phone</th><th className="p-2">Status</th><th className="p-2">Quantity</th><th className="p-2">Total</th><th className="p-2">Date</th></tr></thead><tbody>{ordersByEvent[row.id].map(order => <tr key={order.id} className="border-b"><td className="p-2">{order.customer_name || order.product_name || order.id}</td><td className="p-2">{order.customer_email || "—"}</td><td className="p-2">{order.customer_phone || "—"}</td><td className="p-2">{order.status}</td><td className="p-2">{order.quantity}</td><td className="p-2">₦{Number(order.total_price).toLocaleString()}</td><td className="p-2">{order.created_at ? new Date(order.created_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</div>)}
     </section>
-  </main>
+    </div>
+    </AdminShell>
+  )
 }

@@ -22,6 +22,6 @@ export async function requireFirebaseAdmin(request: Request) {
   const supabase = createSupabaseServer();
   const { data, error } = await supabase.from("firebase_admin_users").select("firebase_uid").eq("firebase_uid", decoded.uid).maybeSingle();
   if (error) throw new Error(`Could not check the Firebase admin roster (${error.message}). Run the Firebase admin migration.`);
-  if (!data) throw new Error("This Firebase account is not authorized to manage events.");
+  if (!data) throw new Error("This Firebase account is not authorized for admin access.");
   return decoded;
 }

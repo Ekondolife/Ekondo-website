@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import ConditionalNavigation from "@/components/conditional-navigation"
-import Footer from "@/components/footer"
+import ConditionalFooter from "@/components/conditional-footer"
 import { CartProvider } from "@/components/cart-context"
 import { UserProvider } from "@/components/user-provider"
 import { Toaster } from "@/components/ui/toaster"
@@ -147,7 +147,7 @@ export default function RootLayout({
                 <ConditionalNavigation />
                 <UTMTracker />
                 <main className="flex-1">{children}</main>
-                <Footer />
+                <ConditionalFooter />
               </div>
               <Toaster />
             </CartProvider>
