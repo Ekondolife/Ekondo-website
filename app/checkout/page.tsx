@@ -297,6 +297,11 @@ export default function CheckoutPage() {
     )
   }
 
+  // Tickets need only a name for the guest list and an email for Paystack.
+  const isTicketFormValid = () => {
+    return !!deliveryData.firstName.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(deliveryData.email.trim())
+  }
+
   const isPickupFormValid = () => {
     return pickupLocation !== ""
   }
@@ -330,10 +335,10 @@ export default function CheckoutPage() {
     let customerData: any = {}
 
     if (digitalOnly) {
-      isValid = !!deliveryData.email && !!deliveryData.firstName && !!deliveryData.lastName && !!deliveryData.phone
+      isValid = isTicketFormValid()
       customerData = {
-        email: deliveryData.email,
-        metadata: { type: "digital", firstName: deliveryData.firstName, lastName: deliveryData.lastName, phone: deliveryData.phone },
+        email: deliveryData.email.trim(),
+        metadata: { type: "digital", firstName: deliveryData.firstName.trim(), lastName: "", phone: deliveryData.phone },
       }
     } else if (tabValue === "delivery") {
       isValid = isDeliveryFormValid()
@@ -371,7 +376,7 @@ export default function CheckoutPage() {
     }
 
     if (authLoading) return
-    if (!uid) {
+    if (!uid && !digitalOnly) {
       promptSignIn()
       return
     }
@@ -573,12 +578,20 @@ export default function CheckoutPage() {
 
                 {digitalOnly ? (
                   <div className="space-y-4">
-                    <p className="text-sm text-muted-foreground">Digital tickets have no delivery fee. Enter your contact details for your ticket confirmation.</p>
+                    <p className="text-sm text-muted-foreground">No account needed. Tell us who the ticket is for, then pay on Paystack.</p>
                     <div className="grid md:grid-cols-2 gap-4">
-                      <div><Label htmlFor="email" className="text-sm font-medium">Email Address <span className="text-destructive">*</span></Label><Input id="email" type="email" value={deliveryData.email} onChange={(e) => handleDeliveryChange("email", e.target.value)} className="mt-1" placeholder="your@email.com" required /></div>
-                      <div><Label htmlFor="phone" className="text-sm font-medium">Phone Number <span className="text-destructive">*</span></Label><Input id="phone" type="tel" value={deliveryData.phone} onChange={(e) => handleDeliveryChange("phone", e.target.value)} className="mt-1" placeholder="08012345678" required /></div>
-                      <div><Label htmlFor="firstName" className="text-sm font-medium">First Name <span className="text-destructive">*</span></Label><Input id="firstName" value={deliveryData.firstName} onChange={(e) => handleDeliveryChange("firstName", e.target.value)} className="mt-1" required /></div>
-                      <div><Label htmlFor="lastName" className="text-sm font-medium">Last Name <span className="text-destructive">*</span></Label><Input id="lastName" value={deliveryData.lastName} onChange={(e) => handleDeliveryChange("lastName", e.target.value)} className="mt-1" required /></div>
+                      <div>
+                        <Label htmlFor="firstName" className="text-sm font-medium">Full Name <span className="text-destructive">*</span></Label>
+                        <Input id="firstName" autoComplete="name" value={deliveryData.firstName} onChange={(e) => handleDeliveryChange("firstName", e.target.value)} className="mt-1" required />
+                      </div>
+                      <div>
+                        <Label htmlFor="email" className="text-sm font-medium">Email Address <span className="text-destructive">*</span></Label>
+                        <Input id="email" type="email" autoComplete="email" value={deliveryData.email} onChange={(e) => handleDeliveryChange("email", e.target.value)} className="mt-1" required />
+                      </div>
+                      <div>
+                        <Label htmlFor="phone" className="text-sm font-medium">Phone Number (optional)</Label>
+                        <Input id="phone" type="tel" autoComplete="tel" value={deliveryData.phone} onChange={(e) => handleDeliveryChange("phone", e.target.value)} className="mt-1" />
+                      </div>
                     </div>
                   </div>
                 ) : <Tabs value={tabValue} onValueChange={setTabValue}>
@@ -830,7 +843,7 @@ export default function CheckoutPage() {
                   size="lg"
                   className="w-full btn-gradient-clean"
                   onClick={handleCheckout}
-                  disabled={isProcessing || authLoading || (digitalOnly ? !(deliveryData.email && deliveryData.firstName && deliveryData.lastName && deliveryData.phone) : tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
+                  disabled={isProcessing || authLoading || (digitalOnly ? !isTicketFormValid() : tabValue === "delivery" ? !isDeliveryFormValid() : !isPickupFormValid())}
                 >
                   {isProcessing ? (
                     <>
@@ -849,7 +862,7 @@ export default function CheckoutPage() {
 
                 <div className="space-y-3 text-sm text-muted-foreground">
                   <p>✓ Secure checkout</p>
-                  <p>✓ Plant care instructions included</p>
+                  {hasPhysicalItems && <p>✓ Plant care instructions included</p>}
                 </div>
               </CardContent>
             </Card>
