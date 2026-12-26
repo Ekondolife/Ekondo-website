@@ -1,4 +1,4 @@
-"use client"
+﻿"use client"
 
 import { FormEvent, useEffect, useMemo, useState } from "react"
 import { onAuthStateChanged } from "firebase/auth"
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { useToast } from "@/components/ui/use-toast"
 import AdminShell from "@/components/admin-shell"
 import Link from "next/link"
+import { Check, CheckCircle2, CircleUserRound, Download, Loader2, Search, TicketCheck, UsersRound } from "lucide-react"
 
 type EventRow = {
   id: number; title: string; slug: string; short_description: string; long_description: string
@@ -28,6 +29,8 @@ export default function AdminEventsPage() {
   const [message, setMessage] = useState("Checking administrator access…")
   const [busy, setBusy] = useState(false)
   const [ordersByEvent, setOrdersByEvent] = useState<Record<number, any[]>>({})
+  const [checkingIn, setCheckingIn] = useState<number | null>(null)
+  const [orderSearch, setOrderSearch] = useState<Record<number, string>>({})
   const { toast } = useToast()
 
   const notifyError = (title: string, error: unknown) => toast({
@@ -123,8 +126,22 @@ export default function AdminEventsPage() {
   }
 
   const loadOrders = async (row: EventRow) => {
-    try { const result = await adminRequest(`/api/admin/events/${row.id}/orders`); setOrdersByEvent(current => ({ ...current, [row.id]: result.orders })) }
+    try {
+      const result = await adminRequest(`/api/admin/events/${row.id}/orders`)
+      setOrdersByEvent(current => ({ ...current, [row.id]: result.orders ?? [] }))
+      setTimeout(() => document.getElementById(`event-orders-${row.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50)
+    }
     catch (error: any) { notifyError("Could not load ticket orders", error) }
+  }
+
+  const checkIn = async (row: EventRow, order: any) => {
+    setCheckingIn(order.id)
+    try {
+      const result = await adminRequest(`/api/admin/events/${row.id}/check-in`, { method: "POST", body: JSON.stringify({ orderId: order.id }) })
+      setOrdersByEvent(current => ({ ...current, [row.id]: (current[row.id] ?? []).map(item => item.id === order.id ? { ...item, event_checked_in_at: result.checkedInAt } : item) }))
+      toast({ title: "Ticket checked in", description: `${order.customer_name || order.customer_email || `Order #${order.id}`} has been admitted.` })
+    } catch (error: any) { notifyError("Could not check in ticket", error) }
+    finally { setCheckingIn(null) }
   }
 
   const exportOrders = (row: EventRow) => {
@@ -173,7 +190,40 @@ export default function AdminEventsPage() {
     <section className="space-y-4">
       <div className="flex flex-wrap gap-3"><Input className="max-w-sm bg-white" placeholder="Search events" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
       <div className="overflow-x-auto rounded-xl border bg-white shadow-sm"><table className="w-full text-sm"><thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500"><tr className="border-b text-left"><th className="p-3 font-medium">Experience</th><th className="p-3 font-medium">Date</th><th className="p-3 font-medium">Tickets</th><th className="p-3 font-medium">Status</th><th className="p-3 font-medium">Actions</th></tr></thead><tbody>{visible.map(row => <tr className="border-b last:border-0" key={row.id}><td className="p-3"><strong>{row.title}</strong><div className="text-muted-foreground">{row.city} · {row.slug}</div></td><td className="p-3">{row.recurrence_text || (row.starts_at ? new Date(row.starts_at).toLocaleString() : "—")}</td><td className="p-3">{row.tickets_sold}{row.ticket_capacity == null ? "" : ` / ${row.ticket_capacity}`}</td><td className="p-3">{row.status}{row.featured ? " · featured" : ""}</td><td className="p-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => edit(row)}>Edit</Button><Button size="sm" variant="outline" onClick={() => duplicate(row)}>Duplicate</Button><Button size="sm" variant="outline" onClick={() => void setEventStatus(row)}>{row.status === "active" ? "Deactivate" : "Activate"}</Button><Button size="sm" variant="outline" onClick={() => void loadOrders(row)}>Orders</Button>{ordersByEvent[row.id] && <Button size="sm" variant="outline" onClick={() => exportOrders(row)}>Export CSV</Button>}</td></tr>)}</tbody></table></div>
-      {visible.filter(row => ordersByEvent[row.id]).map(row => <div key={`orders-${row.id}`} className="rounded-xl border bg-white p-4 shadow-sm"><h3 className="font-semibold mb-3">Ticket orders: {row.title}</h3>{ordersByEvent[row.id].length === 0 ? <p className="text-muted-foreground">No orders found.</p> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b"><th className="p-2">Attendee</th><th className="p-2">Email</th><th className="p-2">Phone</th><th className="p-2">Status</th><th className="p-2">Quantity</th><th className="p-2">Total</th><th className="p-2">Date</th></tr></thead><tbody>{ordersByEvent[row.id].map(order => <tr key={order.id} className="border-b"><td className="p-2">{order.customer_name || order.product_name || order.id}</td><td className="p-2">{order.customer_email || "—"}</td><td className="p-2">{order.customer_phone || "—"}</td><td className="p-2">{order.status}</td><td className="p-2">{order.quantity}</td><td className="p-2">₦{Number(order.total_price).toLocaleString()}</td><td className="p-2">{order.created_at ? new Date(order.created_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</div>)}
+      {visible.filter(row => ordersByEvent[row.id]).map(row => {
+        const eventOrders = ordersByEvent[row.id]
+        const checkedIn = eventOrders.filter(order => order.event_checked_in_at).length
+        const query = (orderSearch[row.id] ?? "").trim().toLowerCase()
+        const filteredOrders = eventOrders.filter(order => !query || [order.customer_name, order.customer_email, order.customer_phone, order.paystack_reference, order.id].join(" ").toLowerCase().includes(query))
+        return <section id={`event-orders-${row.id}`} key={`orders-${row.id}`} className="scroll-mt-6 overflow-hidden rounded-2xl border border-[#dce9df] bg-white shadow-sm">
+          <div className="bg-gradient-to-r from-[#143028] to-[#24523e] px-5 py-6 text-white sm:px-7">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div><p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-200">Guest list &amp; entry</p><h3 className="font-serif text-2xl">{row.title}</h3><p className="mt-1 text-sm text-white/70">Verify the Paystack reference, then mark each order at the door.</p></div>
+              <Button variant="outline" className="w-fit border-white/30 bg-white/10 text-white hover:bg-white/20" onClick={() => exportOrders(row)}><Download className="mr-2 h-4 w-4" />Export list</Button>
+            </div>
+            <div className="mt-5 grid max-w-lg grid-cols-2 gap-3">
+              <div className="rounded-xl border border-white/10 bg-white/10 p-3"><div className="flex items-center gap-2 text-xs text-white/70"><UsersRound className="h-4 w-4"/> Ticket orders</div><p className="mt-1 text-xl font-semibold">{eventOrders.length}</p></div>
+              <div className="rounded-xl border border-white/10 bg-white/10 p-3"><div className="flex items-center gap-2 text-xs text-white/70"><TicketCheck className="h-4 w-4"/> Checked in</div><p className="mt-1 text-xl font-semibold">{checkedIn}<span className="ml-1 text-sm font-normal text-white/60">/ {eventOrders.length}</span></p></div>
+            </div>
+          </div>
+          <div className="space-y-4 p-4 sm:p-6">
+            <div className="relative max-w-md"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"/><Input className="pl-9" placeholder="Search name, email, phone or receipt" value={orderSearch[row.id] ?? ""} onChange={event => setOrderSearch(current => ({ ...current, [row.id]: event.target.value }))}/></div>
+            {!filteredOrders.length ? <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">{eventOrders.length ? "No orders match this search." : "No ticket orders found yet."}</div> : <div className="grid gap-3 lg:grid-cols-2">{filteredOrders.map(order => {
+              const paid = order.payment_state === "paid" || order.status === "completed" || order.status === "paid"
+              const used = Boolean(order.event_checked_in_at)
+              const isBusy = checkingIn === order.id
+              return <article key={order.id} className={`rounded-xl border p-4 transition-colors ${used ? "border-emerald-200 bg-emerald-50/70" : "border-stone-200 bg-white hover:border-emerald-200"}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3"><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${used ? "bg-emerald-100 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{used ? <CheckCircle2 className="h-5 w-5"/> : <CircleUserRound className="h-5 w-5"/>}</div><div className="min-w-0"><p className="truncate font-semibold text-stone-900">{order.customer_name || "Guest"}</p><p className="truncate text-sm text-stone-500">{order.customer_email || "No email provided"}</p></div></div>
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${used ? "bg-emerald-100 text-emerald-800" : paid ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-800"}`}>{used ? "Checked in" : paid ? "Payment verified" : "Payment pending"}</span>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-stone-200/70 pt-3 text-sm"><div><span className="block text-xs text-stone-400">Paystack receipt</span><span className="break-all font-mono text-xs text-stone-700">{order.paystack_reference || `Order #${order.id}`}</span></div><div><span className="block text-xs text-stone-400">Paid</span><span className="font-medium">NGN {Number(order.total_price ?? 0).toLocaleString("en-NG")}</span></div><div><span className="block text-xs text-stone-400">Phone</span><span>{order.customer_phone || "—"}</span></div><div><span className="block text-xs text-stone-400">Order date</span><span>{order.created_at ? new Date(order.created_at).toLocaleDateString("en-NG") : "—"}</span></div></div>
+                <div className="mt-4 flex items-center justify-between gap-3">{used ? <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-800"><Check className="h-4 w-4"/> Admitted {new Date(order.event_checked_in_at).toLocaleString("en-NG")}</p> : <p className="text-xs text-stone-500">{paid ? "Receipt is valid and ready for entry." : "Confirm payment before admitting this guest."}</p>}<Button size="sm" disabled={!paid || used || isBusy} onClick={() => void checkIn(row, order)} className={used ? "bg-emerald-700" : "bg-[#16834a] hover:bg-[#116d3d]"}>{isBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : used ? <Check className="mr-2 h-4 w-4"/> : <TicketCheck className="mr-2 h-4 w-4"/>}{used ? "Used" : "Check in"}</Button></div>
+              </article>
+            })}</div>}
+          </div>
+        </section>
+      })}
     </section>
     </div>
     </AdminShell>
