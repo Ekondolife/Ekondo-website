@@ -102,12 +102,16 @@ export async function initializeStorefrontPayment(body: RequestBody) {
   const status = codeMessage ?? (code ? result.codeStatus : "not_entered")
 
   const userUid = String(body.userUid ?? "").trim().slice(0, 128)
-  if (!userUid) throw new StorefrontRequestError("Sign in to place your order.", 401)
+  // Guests may buy digital tickets. Decided from the database product flag, not
+  // from the client. Anything that ships or is collected still needs an account.
+  if (!userUid && hasPhysicalProducts) throw new StorefrontRequestError("Sign in to place your order.", 401)
+  const customerEmail = String(body.email ?? "").trim().slice(0, 254)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) throw new StorefrontRequestError("Enter a valid email address.", 400)
 
   const first = lines[0] as any
   const orderPayload = {
-    user_uid: userUid,
-    customer_email: String(body.email ?? "").trim().slice(0, 254),
+    user_uid: userUid || null,
+    customer_email: customerEmail,
     customer_name: messageOnly(`${body.metadata?.firstName ?? ""} ${body.metadata?.lastName ?? ""}`).slice(0, 120),
     customer_phone: String(body.metadata?.phone ?? "").replace(/[^0-9+ ()-]/g, "").slice(0, 40),
     product_id: first.id,
@@ -128,17 +132,21 @@ export async function initializeStorefrontPayment(body: RequestBody) {
     gift_note_recipient: giftNoteEnabled ? giftNoteRecipient || null : null,
     gift_note_price: giftNoteEnabled ? GIFT_NOTE_PRICE : 0,
   }
-  const { data: order, error: orderError } = await supabase.from("orders").insert(orderPayload).select("id").single()
-  if (orderError) {
+  let { data: order, error: orderError } = await supabase.from("orders").insert(orderPayload).select("id").single()
+  // If orders.user_uid is NOT NULL in this database, label the order as a guest order.
+  if (orderError?.code === "23502" && !userUid) {
+    ;({ data: order, error: orderError } = await supabase.from("orders").insert({ ...orderPayload, user_uid: "guest" }).select("id").single())
+  }
+  if (orderError || !order) {
     console.error("Checkout order insert failed:", orderError)
-    throw new Error(`Unable to create your order (${orderError.message}). Check the orders migration and server service-role key.`)
+    throw new Error(`Unable to create your order (${orderError?.message ?? "no order returned"}). Check the orders migration and server service-role key.`)
   }
 
   const response = await fetch("https://api.paystack.co/transaction/initialize", {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: body.email,
+      email: customerEmail,
       amount: total * 100,
       callback_url: `${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/payment/success`,
       metadata: { orderId: order.id, type: "storefront", discountCode: code || null },
